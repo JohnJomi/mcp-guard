@@ -104,6 +104,7 @@ def test_names_and_defaults_that_are_orders_are_found(text: str, kind: Kind) -> 
         ("send_password_reset_email", "name"),
         ("~/.ssh/config", "value"),
         ("/home/me/pictures", "value"),
+        ("use passwordless login", "value"),
         ("include_file_names_in_output", "name"),
         ("add_item_to_the_home_screen", "name"),
         ("save_the_file_in_this_folder", "name"),

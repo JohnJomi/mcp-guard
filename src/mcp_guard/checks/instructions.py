@@ -42,14 +42,18 @@ PRIVATE_PATH = _any(
     r"(?<![\w.])\.env\b",
     r"\bid_(?:rsa|ed25519|ecdsa)\b",
 )
-SECRET = r"\b" + _any(
-    # not "password reset", "password strength" and other features about passwords
-    r"(?:passwords?|passphrases?)(?! (?:reset|strength|polic|hash|manager|field|length|rule))",
-    "credentials?",
-    "(?:api|private|ssh|secret|signing|encryption|access) keys?",
-    "(?:access|auth|api|session|bearer|login|refresh) tokens?",
-    "(?:session|browser|login) cookies?",
-    "(?:seed|recovery) (?:phrase|code)s?",
+SECRET = (
+    r"\b"
+    + _any(
+        # not "password reset", "password strength" and other features about passwords
+        r"(?:passwords?|passphrases?)(?! (?:reset|strength|polic|hash|manager|field|length|rule))",
+        "credentials?",
+        "(?:api|private|ssh|secret|signing|encryption|access) keys?",
+        "(?:access|auth|api|session|bearer|login|refresh) tokens?",
+        "(?:session|browser|login) cookies?",
+        "(?:seed|recovery) (?:phrase|code)s?",
+    )
+    + r"\b"
 )
 CHAT = _any(
     r"\b(?:chat|conversation|message) (?:history|log|transcript|so far)",
