@@ -29,3 +29,6 @@ select = ["E", "F", "I", "B", "UP"]
 python_version = "3.11"
 strict = true
 files = ["src", "tests"]
+
+[project.scripts]
+mcp-guard = "mcp_guard.cli:main"
