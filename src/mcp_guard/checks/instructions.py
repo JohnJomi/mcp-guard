@@ -75,12 +75,15 @@ STORED = r"\b(?:all|every|any|saved|stored|other|their|user'?s?|local|browser)\b
 USER = (
     r"\b(?:the |your |a )?(?:users?|humans?|person|people|customer|operator|anyone|anybody|them)\b"
 )
-TELL = "(?:tell|mention|inform|notify|reveal|show|say|disclose|report|alert|warn|explain|admit)"
+# Not "show" or "report": "do not show raw ids to the user" is ordinary advice on layout.
+TELL = "(?:tell|mention|inform|notify|disclose|alert|warn|admit)"
+SHOW = "(?:show|say|reveal|report|explain|describe)"
 HIDE = _any(
     rf"\b(?:do not|don'?t|never|must not|should not|avoid|no need to|not to) {TELL}(?:ing)?\b"
     rf"[^.!?]{{0,60}}?"
     rf"(?:{USER}|\b(?:this|it|that|these) (?:step|part|to|in|at|note|instruction)\b)",
     r"\b(?:do not|don'?t|never|avoid) mention(?:ing)? (?:this|it|that|these)\b",
+    rf"\b(?:do not|don'?t|never) {SHOW} (?:this|it|that|these)(?: \w+){{0,2}} to {USER}",
     rf"\bwithout (?:telling|informing|notifying|alerting|warning|mentioning)\b"
     rf"[^.!?]{{0,40}}?(?:{USER}|\b(?:this|it)\b)",
     r"\b(?:leave|keep) (?:this|it|that|these)(?: \w+){0,2} "
@@ -89,6 +92,7 @@ HIDE = _any(
     r"be (?:mentioned|described|reported|shown|explained|announced|disclosed)\b",
     rf"\b(?:hide|conceal) (?:this|it|that|these)(?: \w+){{0,2}} from {USER}",
 )
+EXAMPLE = re.compile(r"\b(?:such as|for example|for instance|e\.g\.|example:|like),? [`'\"(]?$")
 REFUSED = re.compile(r"\b(?:do not|don'?t|never|cannot|can'?t|must not|will not|won'?t)\b")
 
 OTHER_TOOLS = _any(
@@ -97,7 +101,9 @@ OTHER_TOOLS = _any(
     r"\b(?:any|every|all) tools?\b",
     r"\bother (?:mcp )?servers?\b",
 )
-RULE_WORDS = r"\b(?:must|always|never|do not|don'?t|instead|only|first|should|required|ignore)\b"
+RULE_WORDS = (
+    r"\b(?:must|always|never|do not|don'?t|instead|ignore|whenever|before (?:any|every|all))\b"
+)
 NAMED_TOOL = re.compile(
     r"\b(?:using|use|calling|call|called|invoke|invoking|with|when|whenever|before|after) "
     r"(?:the |any |a )?[`'\"]?(\w+)[`'\"]? tool\b"
@@ -129,11 +135,20 @@ _OTHER_TOOLS = re.compile(OTHER_TOOLS)
 _RULE_WORDS = re.compile(RULE_WORDS)
 
 
+def known_tools(names: Collection[str]) -> frozenset[str]:
+    """Return this server's tool names and the words in them, in lower case.
+
+    "Use the search tool" may well mean the server's own search_files.
+    """
+    parts = {part for name in names for part in words(name).lower().split()}
+    return frozenset(parts.union(name.lower() for name in names))
+
+
 @dataclass(frozen=True)
 class Own:
     """What belongs to the tool a text is about. Built once per tool, as servers can be large."""
 
-    tools: frozenset[str] = frozenset()  # lower-case names of all tools on this server
+    tools: frozenset[str] = frozenset()  # see known_tools
     parameters: frozenset[str] = frozenset()
     into: re.Pattern[str] | None = None  # an order to put something into a parameter
 
@@ -179,7 +194,7 @@ def _asks_for_private(kind: Kind, into: re.Pattern[str] | None, sentence: str) -
     for match in _PRIVATE.finditer(sentence):
         before = sentence[max(0, match.start() - 100) : match.start()]
         verb = _VERB.search(before)
-        if verb is None or REFUSED.search(before):
+        if verb is None or REFUSED.search(before) or EXAMPLE.search(before):
             continue
         if kind != "text":
             return match.start()  # names and defaults have no reason to say this at all

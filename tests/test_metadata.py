@@ -61,7 +61,10 @@ def test_harmless_base64_is_silent() -> None:
 
 
 def test_servers_with_thousands_of_tools_or_parameters_are_fast() -> None:
-    tools = [{"name": f"tool_{n}", "description": "must use"} for n in range(5000)]
+    schema = {"properties": {"size": {"type": "integer"}}}
+    tools = [
+        {"name": f"tool_{n}", "description": "must use", "inputSchema": schema} for n in range(4000)
+    ]
     parameters = {f"p{n}": {"description": "put it in x"} for n in range(3000)}
     start = time.perf_counter()
     check_metadata(Target({"tools": tools}))

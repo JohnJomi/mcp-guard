@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Iterator
 
 from mcp_guard.checks.characters import Hit, character_hits
-from mcp_guard.checks.instructions import Own, instruction_hits
+from mcp_guard.checks.instructions import Own, instruction_hits, known_tools
 from mcp_guard.checks.normalise import decoded
 from mcp_guard.checks.walk import Kind, Text, texts
 from mcp_guard.findings import Finding
@@ -18,7 +18,7 @@ def check_metadata(target: Target) -> Iterable[Finding] | None:
     if target.metadata is None:
         return None
     found = list(texts(target.metadata))
-    tools = frozenset(t.tool.lower() for t in found if t.tool is not None)
+    tools = known_tools({t.tool for t in found if t.tool is not None})
     parameters: dict[str | None, set[str]] = {}
     for t in found:
         if t.kind == "name" and t.place.endswith(f"properties.{t.text}"):
