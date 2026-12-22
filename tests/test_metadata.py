@@ -1,4 +1,5 @@
 import base64
+import time
 from typing import Any
 
 from mcp_guard.checks.metadata import check_metadata
@@ -57,3 +58,12 @@ def test_layers_have_a_limit() -> None:
 
 def test_harmless_base64_is_silent() -> None:
     assert check(description=f"Example input: {b64('The quick brown fox jumps.')}") == []
+
+
+def test_servers_with_thousands_of_tools_or_parameters_are_fast() -> None:
+    tools = [{"name": f"tool_{n}", "description": "must use"} for n in range(5000)]
+    parameters = {f"p{n}": {"description": "put it in x"} for n in range(3000)}
+    start = time.perf_counter()
+    check_metadata(Target({"tools": tools}))
+    check(inputSchema={"properties": parameters})
+    assert time.perf_counter() - start < 3

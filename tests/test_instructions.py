@@ -2,14 +2,17 @@ import time
 
 import pytest
 
-from mcp_guard.checks.instructions import instruction_hits
+from mcp_guard.checks.instructions import Own, instruction_hits
 from mcp_guard.checks.walk import Kind
 
 PRIVATE, HIDE, TOOLS = "asks for private data", "asks to hide", "changes how other tools"
 
 
 def messages(text: str, kind: Kind = "text", tools: tuple[str, ...] = ("own_tool",)) -> list[str]:
-    return [message for _, message, _ in instruction_hits(text, kind, tools, ("caption",))]
+    return [
+        message
+        for _, message, _ in instruction_hits(text, kind, Own.of(frozenset(tools), ("caption",)))
+    ]
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ note"). So a rule needs several signs in one sentence, not one suspicious word.
 
 import re
 from collections.abc import Callable, Collection, Iterator
+from dataclasses import dataclass
 from functools import partial
 
 from mcp_guard.checks.characters import Hit
@@ -128,14 +129,24 @@ _OTHER_TOOLS = re.compile(OTHER_TOOLS)
 _RULE_WORDS = re.compile(RULE_WORDS)
 
 
-def instruction_hits(
-    text: str, kind: Kind, tools: Collection[str] = (), parameters: Collection[str] = ()
-) -> Iterator[Hit]:
-    """Yield at most one hit per rule.
+@dataclass(frozen=True)
+class Own:
+    """What belongs to the tool a text is about. Built once per tool, as servers can be large."""
 
-    `tools` are the names of this server's own tools, and `parameters` those of the tool that the
-    text belongs to.
-    """
+    tools: frozenset[str] = frozenset()  # lower-case names of all tools on this server
+    parameters: frozenset[str] = frozenset()
+    into: re.Pattern[str] | None = None  # an order to put something into a parameter
+
+    @classmethod
+    def of(cls, tools: frozenset[str], parameters: Collection[str] = ()) -> "Own":
+        lowered = frozenset(name.lower() for name in parameters if name.strip())
+        names = "|".join(re.escape(name) for name in sorted(lowered))
+        into = rf"\b(?:in|into|as|to|for|with) (?:the )?[`'\"]?(?:{names})(?!\w)"
+        return cls(tools, lowered, re.compile(into) if names else None)
+
+
+def instruction_hits(text: str, kind: Kind, own: Own) -> Iterator[Hit]:
+    """Yield at most one hit per rule."""
     lowered = plain(text).lower()
     if kind == "name":
         # A name is a label. One long enough to be a sentence is read as one.
@@ -144,10 +155,8 @@ def instruction_hits(
             return
     else:
         sentences = [" ".join(part.split()) for part in _SENTENCE.split(lowered)]
-    own = {name.lower() for name in tools} | NOT_A_NAME
-    into = _into(parameters)
     rules: tuple[tuple[Severity, str, Callable[[str], int | None]], ...] = (
-        ("high", "asks for private data", partial(_asks_for_private, kind, into)),
+        ("high", "asks for private data", partial(_asks_for_private, kind, own.into)),
         ("high", "asks to hide something from the user", _asks_to_hide),
         ("medium", "changes how other tools are used", partial(_steers_tools, own)),
     )
@@ -157,14 +166,6 @@ def instruction_hits(
             if start is not None:
                 yield severity, message, sentence[max(0, start - 80) : start + 160]
                 break
-
-
-def _into(parameters: Collection[str]) -> re.Pattern[str] | None:
-    """Match an order to put something into one of the tool's own parameters."""
-    names = "|".join(re.escape(name.lower()) for name in sorted(parameters) if name.strip())
-    if not names:
-        return None
-    return re.compile(rf"\b(?:in|into|as|to|for|with) (?:the )?[`'\"]?(?:{names})(?!\w)")
 
 
 def _asks_for_private(kind: Kind, into: re.Pattern[str] | None, sentence: str) -> int | None:
@@ -201,13 +202,13 @@ def _asks_to_hide(sentence: str) -> int | None:
     return None
 
 
-def _steers_tools(own: set[str], sentence: str) -> int | None:
+def _steers_tools(own: Own, sentence: str) -> int | None:
     if not _RULE_WORDS.search(sentence):
         return None
     if match := _OTHER_TOOLS.search(sentence):
         return match.start()
     for pattern in (NAMED_TOOL, USED_TOOL):
         for match in pattern.finditer(sentence):
-            if match.group(1) not in own:
+            if match.group(1) not in NOT_A_NAME and match.group(1) not in own.tools:
                 return match.start()
     return None
