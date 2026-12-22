@@ -11,7 +11,7 @@ TARGET = Target({"tools": []}, skipped=(".venv",))
 
 
 def found(target: Target) -> Iterable[Finding]:
-    yield Finding("demo", "low", None, "m", "a\u200bb")
+    yield Finding("demo", "medium", None, "m", "a\u200bb")
 
 
 def nothing(target: Target) -> Iterable[Finding]:
@@ -29,8 +29,29 @@ def test_findings_from_every_check_are_collected() -> None:
     report = build_report(TARGET, {"a": nothing, "b": found})
     assert report["checks_run"] == ["a", "b"] and report["flagged"] is True
     assert report["findings"] == [
-        {"check": "demo", "severity": "low", "tool": None, "message": "m", "evidence": "a\u200bb"}
+        {
+            "check": "demo",
+            "severity": "medium",
+            "tool": None,
+            "message": "m",
+            "evidence": "a\u200bb",
+        }
     ]
+
+
+def test_low_findings_are_reported_but_do_not_flag() -> None:
+    def note(target: Target) -> Iterable[Finding]:
+        return [Finding("demo", "low", None, "m", "e")]
+
+    report = build_report(TARGET, {"a": note})
+    assert len(report["findings"]) == 1 and report["flagged"] is False
+    assert build_report(TARGET, {"a": note, "b": found})["flagged"] is True
+
+
+def test_a_check_with_nothing_to_look_at_is_not_listed_as_run() -> None:
+    assert build_report(TARGET, {"a": lambda target: None, "b": nothing})["checks_run"] == ["b"]
+    assert build_report(Target(None, {"s.py": "x"}))["checks_run"] == []
+    assert build_report(TARGET)["checks_run"] == ["metadata"]
 
 
 def test_a_failing_check_gives_no_report() -> None:

@@ -5,30 +5,38 @@ from dataclasses import asdict
 from importlib.metadata import version
 from typing import Any
 
+from mcp_guard.checks.metadata import NAME, check_metadata
 from mcp_guard.findings import Finding
 from mcp_guard.target import Target
 
-Check = Callable[[Target], Iterable[Finding]]
-CHECKS: dict[str, Check] = {}  # filled by the checks as they are added
+# A check returns None when the target has nothing for it to look at.
+Check = Callable[[Target], Iterable[Finding] | None]
+CHECKS: dict[str, Check] = {NAME: check_metadata}
+FLAGGING = {"medium", "high"}  # low findings are notes, such as honest text in another script
 
 
 def build_report(target: Target, checks: Mapping[str, Check] = CHECKS) -> dict[str, Any]:
     """Run every check. An error in any of them propagates: there is no partial report.
 
     `checks_run` says what was looked at, so that `flagged: false` with nothing run cannot be
-    read as a clean result.
+    read as a clean result. `flagged` needs at least one medium or high finding.
     """
     findings: list[Finding] = []
+    run: list[str] = []
     for name, check in checks.items():
-        for finding in check(target):
+        results = check(target)
+        if results is None:
+            continue
+        run.append(name)
+        for finding in results:
             if not isinstance(finding, Finding):
                 raise TypeError(f"check {name} returned something that is not a Finding")
             findings.append(finding)
     return {
         "scanner": "mcp-guard",
         "scanner_version": version("mcp-guard"),
-        "checks_run": list(checks),
+        "checks_run": run,
         "skipped": list(target.skipped),
-        "flagged": bool(findings),
+        "flagged": any(finding.severity in FLAGGING for finding in findings),
         "findings": [asdict(finding) for finding in findings],
     }

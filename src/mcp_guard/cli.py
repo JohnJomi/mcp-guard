@@ -1,6 +1,7 @@
 """The `mcp-guard` command.
 
-Exit codes: 0 no findings, 1 findings, 2 the input could not be scanned in full.
+Exit codes: 0 not flagged, 1 flagged (a medium or high finding), 2 the input could not be scanned
+in full. Low findings are notes: they are in the report but do not change the exit code.
 """
 
 import argparse
