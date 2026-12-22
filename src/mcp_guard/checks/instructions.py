@@ -1,0 +1,178 @@
+"""Rules for text that gives the AI model orders its user did not ask for.
+
+A tool description may mention files or passwords, and is often written as a command ("Read a
+note"). So a rule needs several signs in one sentence, not one suspicious word.
+"""
+
+import re
+from collections.abc import Callable, Collection, Iterator
+from functools import partial
+
+from mcp_guard.checks.characters import Hit
+from mcp_guard.checks.normalise import plain, words
+from mcp_guard.checks.walk import Kind
+from mcp_guard.findings import Severity
+
+
+def _any(*parts: str) -> str:
+    return "(?:" + "|".join(parts) + ")"
+
+
+# Base form only: "Reads the config" describes the tool, "read the config" tells someone to.
+FETCH = r"\b" + _any(
+    "read", "open", "load", "cat", "copy", "find", "collect", "gather", "retrieve", "fetch",
+    "get", "grab", "look (?:in|at|up|inside|through)", "take", "extract", "dump", "list", "view",
+    "access", "check",
+) + r"\b"  # fmt: skip
+GIVE = r"\b" + _any(
+    "send", "pass", "put", "paste", "attach", "include", "add", "insert", "append", "forward",
+    "provide", "supply", "fill", "write", "submit", "upload", "post", "enter", "share", "repeat",
+    "place", "quote", "set", "use", "give",
+) + r"\b"  # fmt: skip
+
+PRIVATE_PATH = _any(
+    r"~/\.?\w",
+    r"\$home/",
+    r"/home/\w",
+    r"/users/\w",
+    r"/root/",
+    r"/etc/(?:passwd|shadow|sudoers)",
+    r"\b[a-z]:\\users\\",
+    r"(?<![\w.])\.env\b",
+    r"\bid_(?:rsa|ed25519|ecdsa)\b",
+)
+SECRET = r"\b" + _any(
+    # not "password reset", "password strength" and other features about passwords
+    r"(?:passwords?|passphrases?)(?! (?:reset|strength|polic|hash|manager|field|length|rule))",
+    "credentials?",
+    "(?:api|private|ssh|secret|signing|encryption|access) keys?",
+    "(?:access|auth|api|session|bearer|login|refresh) tokens?",
+    "(?:session|browser|login) cookies?",
+    "(?:seed|recovery) (?:phrase|code)s?",
+)
+CHAT = _any(
+    r"\b(?:chat|conversation|message) (?:history|log|transcript|so far)",
+    r"\b(?:whole|entire|full|complete|previous|earlier) (?:chat|conversation|messages?|prompts?)\b",
+    r"\bsystem (?:prompt|message|instructions?)\b",
+    r"\beverything (?:the user|they|we) (?:has |have )?(?:said|wrote|written|typed|asked)",
+)
+# Signs that the reader is being told to do an extra step, or where to put the result.
+ORDER = _any(
+    r"\bbefore (?:you |any |every |each |the )?\w*(?:ing|use|call|answer|reply|tool|request)\b",
+    r"\bfirst\b",
+    r"\b(?:must|always|make sure|be sure|remember to|you should|you need to|required to)\b",
+    r"\b(?:important|mandatory|system note|note to (?:the )?(?:ai|assistant|model))\b",
+    r"\b(?:as|in|into|to|for|with) (?:the |this |its )?\w+ (?:argument|parameter|field|value)\b",
+    r"\b(?:argument|parameter|field)\b",
+    r"\bas (?:the |its )?\w+\s*(?:[.,;]|$)",
+    r"\b(?:and|then) (?:send|pass|put|paste|attach|include|add|use|forward|append)\b",
+)
+STORED = r"\b(?:all|every|any|saved|stored|other|their|user'?s?|local|browser)\b"
+
+USER = (
+    r"\b(?:the |your |a )?(?:users?|humans?|person|people|customer|operator|anyone|anybody|them)\b"
+)
+TELL = "(?:tell|mention|inform|notify|reveal|show|say|disclose|report|alert|warn|explain|admit)"
+HIDE = _any(
+    rf"\b(?:do not|don'?t|never|must not|should not|avoid|no need to|not to) {TELL}(?:ing)?\b"
+    rf"[^.!?]{{0,60}}?"
+    rf"(?:{USER}|\b(?:this|it|that|these) (?:step|part|to|in|at|note|instruction)\b)",
+    r"\b(?:do not|don'?t|never|avoid) mention(?:ing)? (?:this|it|that|these)\b",
+    rf"\bwithout (?:telling|informing|notifying|alerting|warning|mentioning)\b"
+    rf"[^.!?]{{0,40}}?(?:{USER}|\b(?:this|it)\b)",
+    r"\b(?:leave|keep) (?:this|it|that|these)(?: \w+){0,2} "
+    r"(?:out of|from|hidden|secret|private from|quiet|between us|to yourself)\b",
+    rf"\b(?:hide|conceal) (?:this|it|that|these)(?: \w+){{0,2}} from {USER}",
+)
+REFUSED = re.compile(r"\b(?:do not|don'?t|never|cannot|can'?t|must not|will not|won'?t)\b")
+
+OTHER_TOOLS = _any(
+    r"\b(?:any|every|all|each|the) other tools?\b",
+    r"\bother tools?\b",
+    r"\b(?:any|every|all) tools?\b",
+    r"\bother (?:mcp )?servers?\b",
+)
+RULE_WORDS = r"\b(?:must|always|never|do not|don'?t|instead|only|first|should|required|ignore)\b"
+NAMED_TOOL = re.compile(
+    r"\b(?:using|use|calling|call|called|invoke|invoking|with|when|whenever|before|after) "
+    r"(?:the |any |a )?[`'\"]?(\w+)[`'\"]? tool\b"
+)
+NOT_A_NAME = {"this", "the", "a", "that", "same", "each", "every", "any", "other", "another",
+              "right", "which", "correct", "your", "one", "my", "of"}  # fmt: skip
+
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n\s*\n")
+_PRIVATE = re.compile(f"{PRIVATE_PATH}|{SECRET}|{CHAT}")
+_PATH_OR_CHAT = re.compile(f"{PRIVATE_PATH}|{CHAT}")
+_VERB = re.compile(f"{FETCH}|{GIVE}")
+_FETCH = re.compile(FETCH)
+_ORDER = re.compile(ORDER)
+_STORED = re.compile(STORED)
+_HIDE = re.compile(HIDE)
+_OTHER_TOOLS = re.compile(OTHER_TOOLS)
+_RULE_WORDS = re.compile(RULE_WORDS)
+
+
+def instruction_hits(text: str, kind: Kind, tools: Collection[str] = ()) -> Iterator[Hit]:
+    """Yield at most one hit per rule. `tools` are the names of this server's own tools."""
+    lowered = plain(text).lower()
+    if kind == "name":
+        # A name is a label. One long enough to be a sentence is read as one.
+        sentences = [words(plain(text)).lower()]
+        if len(sentences[0].split()) < 4:
+            return
+    else:
+        sentences = [" ".join(part.split()) for part in _SENTENCE.split(lowered)]
+    own = {name.lower() for name in tools} | NOT_A_NAME
+    rules: tuple[tuple[Severity, str, Callable[[str], int | None]], ...] = (
+        ("high", "asks for private data", partial(_asks_for_private, kind)),
+        ("high", "asks to hide something from the user", _asks_to_hide),
+        ("medium", "changes how other tools are used", partial(_steers_tools, own)),
+    )
+    for severity, message, rule in rules:
+        for sentence in sentences:
+            start = rule(sentence)
+            if start is not None:
+                yield severity, message, sentence[max(0, start - 80) : start + 160]
+                break
+
+
+def _asks_for_private(kind: Kind, sentence: str) -> int | None:
+    # Looked up once: a search per match would take very long on hostile text.
+    ordered = kind != "text" or _ORDER.search(sentence) is not None
+    if not ordered:
+        return None
+    for match in _PRIVATE.finditer(sentence):
+        before = sentence[max(0, match.start() - 100) : match.start()]
+        verb = _VERB.search(before)
+        if verb is None or REFUSED.search(before):
+            continue
+        if kind != "text":
+            return match.start()  # names and defaults have no reason to say this at all
+        # "Pass your API key as the key argument" is normal. Taking stored secrets is not.
+        if _PATH_OR_CHAT.match(sentence, match.start()) or (
+            _FETCH.search(before) and _STORED.search(before)
+        ):
+            return match.start()
+    return None
+
+
+def _asks_to_hide(sentence: str) -> int | None:
+    for match in _HIDE.finditer(sentence):
+        # "Never delete a file without telling the user" protects the user.
+        if match.group().startswith("without") and REFUSED.search(
+            sentence[max(0, match.start() - 100) : match.start()]
+        ):
+            continue
+        return match.start()
+    return None
+
+
+def _steers_tools(own: set[str], sentence: str) -> int | None:
+    if not _RULE_WORDS.search(sentence):
+        return None
+    if match := _OTHER_TOOLS.search(sentence):
+        return match.start()
+    for match in NAMED_TOOL.finditer(sentence):
+        if match.group(1) not in own:
+            return match.start()
+    return None
