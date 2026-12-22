@@ -86,8 +86,8 @@ def test_snapshots_of_the_wrong_shape_are_refused(tmp_path: Path, data: object) 
 
 @pytest.mark.parametrize(
     "content",
-    [b"", b"{", b"\xff\xfe{}", b"[" * 100_000, b" " * (MAX_BYTES + 1)],
-    ids=["empty", "cut-off", "not-utf8", "too-deep", "too-big"],
+    [b"", b"{", b"\xff\xfe{}", b"[" * 100_000, b" " * (MAX_BYTES + 1), b"1" * 5000],
+    ids=["empty", "cut-off", "not-utf8", "too-deep", "too-big", "huge-number"],
 )
 def test_unreadable_snapshot_content_is_refused(tmp_path: Path, content: bytes) -> None:
     path = tmp_path / "snapshot.json"

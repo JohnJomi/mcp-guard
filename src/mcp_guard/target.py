@@ -71,7 +71,7 @@ def _read(path: Path) -> str:
 def _snapshot(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(_read(path))
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:  # ValueError also covers huge numbers
         raise TargetError(f"{path}: not valid JSON") from exc
     if not isinstance(data, dict):
         raise TargetError(f"{path}: a snapshot is a JSON object")
