@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -77,3 +78,14 @@ def test_a_report_that_cannot_be_written_exits_2(
 
     monkeypatch.setattr(sys.stdout, "write", closed)
     assert cli.main(["check", str(snapshot)]) == cli.FAILED
+
+
+def test_a_really_closed_pipe_exits_2(snapshot: Path) -> None:
+    read, write = os.pipe()
+    os.close(read)  # nothing will ever read what the command writes
+    command = Path(sys.executable).parent / "mcp-guard"
+    done = subprocess.run(
+        [command, "check", snapshot], stdout=write, stderr=subprocess.PIPE, timeout=60
+    )
+    os.close(write)
+    assert done.returncode == cli.FAILED

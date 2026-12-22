@@ -5,6 +5,7 @@ Exit codes: 0 no findings, 1 findings, 2 the input could not be scanned in full.
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,6 +14,14 @@ from mcp_guard.report import build_report
 from mcp_guard.target import load_target
 
 CLEAN, FLAGGED, FAILED = 0, 1, 2
+
+
+def _discard_stdout() -> None:
+    """Stop Python flushing the closed pipe again at exit, which would change the exit code."""
+    try:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass  # no real file behind stdout
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -28,6 +37,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.flush()
     except Exception as exc:  # any failure must end as "could not scan", never as clean
         sys.stderr.write(f"mcp-guard: error: {type(exc).__name__}: {exc}\n")
+        if isinstance(exc, BrokenPipeError):
+            _discard_stdout()
         return FAILED
     return FLAGGED if report["flagged"] else CLEAN
 
