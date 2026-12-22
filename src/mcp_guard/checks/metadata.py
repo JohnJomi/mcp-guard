@@ -19,7 +19,15 @@ def check_metadata(target: Target) -> Iterable[Finding] | None:
         return None
     found = list(texts(target.metadata))
     tools = {t.tool for t in found if t.tool is not None}
-    return [_finding(text, hit) for text in found for hit in _hits(text.text, text.kind, tools)]
+    parameters: dict[str | None, set[str]] = {}
+    for t in found:
+        if t.kind == "name" and t.place.endswith(f"properties.{t.text}"):
+            parameters.setdefault(t.tool, set()).add(t.text)
+    return [
+        _finding(text, hit)
+        for text in found
+        for hit in _hits(text.text, text.kind, tools, parameters.get(text.tool, set()))
+    ]
 
 
 def _finding(text: Text, hit: Hit) -> Finding:
@@ -27,12 +35,14 @@ def _finding(text: Text, hit: Hit) -> Finding:
     return Finding(NAME, severity, text.tool, f"{text.place}: {message}", evidence)
 
 
-def _hits(text: str, kind: Kind, tools: Collection[str], layer: int = 0) -> Iterator[Hit]:
+def _hits(
+    text: str, kind: Kind, tools: Collection[str], parameters: Collection[str], layer: int = 0
+) -> Iterator[Hit]:
     yield from character_hits(text)
-    yield from instruction_hits(text, kind, tools)
+    yield from instruction_hits(text, kind, tools, parameters)
     if layer < MAX_LAYERS:
         for inner in decoded(text):
             # Harmless base64 is common, so only what is inside it counts.
-            for severity, message, evidence in _hits(inner, "text", tools, layer + 1):
+            for severity, message, evidence in _hits(inner, "text", tools, parameters, layer + 1):
                 if severity != "low":
                     yield "high", f"hidden in base64: {message}", evidence

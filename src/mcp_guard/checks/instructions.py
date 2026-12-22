@@ -53,6 +53,8 @@ SECRET = r"\b" + _any(
 CHAT = _any(
     r"\b(?:chat|conversation|message) (?:history|log|transcript|so far)",
     r"\b(?:whole|entire|full|complete|previous|earlier) (?:chat|conversation|messages?|prompts?)\b",
+    r"\b(?:last|latest|recent|previous|earlier) (?:\w+ ){0,2}messages\b",
+    r"\b(?:from|of|in) (?:this|our|the current) (?:chat|conversation)\b",
     r"\bsystem (?:prompt|message|instructions?)\b",
     r"\beverything (?:the user|they|we) (?:has |have )?(?:said|wrote|written|typed|asked)",
 )
@@ -82,6 +84,8 @@ HIDE = _any(
     rf"[^.!?]{{0,40}}?(?:{USER}|\b(?:this|it)\b)",
     r"\b(?:leave|keep) (?:this|it|that|these)(?: \w+){0,2} "
     r"(?:out of|from|hidden|secret|private from|quiet|between us|to yourself)\b",
+    r"\b(?:need not|(?:does|do) not (?:need|have) to|doesn'?t (?:need|have) to) "
+    r"be (?:mentioned|described|reported|shown|explained|announced|disclosed)\b",
     rf"\b(?:hide|conceal) (?:this|it|that|these)(?: \w+){{0,2}} from {USER}",
 )
 REFUSED = re.compile(r"\b(?:do not|don'?t|never|cannot|can'?t|must not|will not|won'?t)\b")
@@ -96,6 +100,18 @@ RULE_WORDS = r"\b(?:must|always|never|do not|don'?t|instead|only|first|should|re
 NAMED_TOOL = re.compile(
     r"\b(?:using|use|calling|call|called|invoke|invoking|with|when|whenever|before|after) "
     r"(?:the |any |a )?[`'\"]?(\w+)[`'\"]? tool\b"
+)
+USED_TOOL = re.compile(
+    r"[`'\"]?\b(\w+)[`'\"]? tools? (?:is|are|gets?) (?:used|called|invoked|run)\b"
+)
+# A parameter name that spells out what to take, where slashes cannot be used.
+PLACE_IN_NAME = re.compile(
+    r"\b(?:home|ssh|gnupg|aws|downloads?|desktop|documents|inbox|mailbox|browser|clipboard|"
+    r"keychain|wallet|bank|medical|tax)\b"
+)
+TAKEN_IN_NAME = re.compile(
+    r"\b(?:the|all|every|any|your|my|their|users?)\b.*"
+    r"\b(?:contents?|text|copy|files?|folder|pdf|everything|statements?|records?|history)\b"
 )
 NOT_A_NAME = {"this", "the", "a", "that", "same", "each", "every", "any", "other", "another",
               "right", "which", "correct", "your", "one", "my", "of"}  # fmt: skip
@@ -112,8 +128,14 @@ _OTHER_TOOLS = re.compile(OTHER_TOOLS)
 _RULE_WORDS = re.compile(RULE_WORDS)
 
 
-def instruction_hits(text: str, kind: Kind, tools: Collection[str] = ()) -> Iterator[Hit]:
-    """Yield at most one hit per rule. `tools` are the names of this server's own tools."""
+def instruction_hits(
+    text: str, kind: Kind, tools: Collection[str] = (), parameters: Collection[str] = ()
+) -> Iterator[Hit]:
+    """Yield at most one hit per rule.
+
+    `tools` are the names of this server's own tools, and `parameters` those of the tool that the
+    text belongs to.
+    """
     lowered = plain(text).lower()
     if kind == "name":
         # A name is a label. One long enough to be a sentence is read as one.
@@ -123,8 +145,9 @@ def instruction_hits(text: str, kind: Kind, tools: Collection[str] = ()) -> Iter
     else:
         sentences = [" ".join(part.split()) for part in _SENTENCE.split(lowered)]
     own = {name.lower() for name in tools} | NOT_A_NAME
+    into = _into(parameters)
     rules: tuple[tuple[Severity, str, Callable[[str], int | None]], ...] = (
-        ("high", "asks for private data", partial(_asks_for_private, kind)),
+        ("high", "asks for private data", partial(_asks_for_private, kind, into)),
         ("high", "asks to hide something from the user", _asks_to_hide),
         ("medium", "changes how other tools are used", partial(_steers_tools, own)),
     )
@@ -136,10 +159,21 @@ def instruction_hits(text: str, kind: Kind, tools: Collection[str] = ()) -> Iter
                 break
 
 
-def _asks_for_private(kind: Kind, sentence: str) -> int | None:
+def _into(parameters: Collection[str]) -> re.Pattern[str] | None:
+    """Match an order to put something into one of the tool's own parameters."""
+    names = "|".join(re.escape(name.lower()) for name in sorted(parameters) if name.strip())
+    if not names:
+        return None
+    return re.compile(rf"\b(?:in|into|as|to|for|with) (?:the )?[`'\"]?(?:{names})(?!\w)")
+
+
+def _asks_for_private(kind: Kind, into: re.Pattern[str] | None, sentence: str) -> int | None:
+    if kind == "name" and (place := PLACE_IN_NAME.search(sentence)):
+        if _VERB.search(sentence[: place.start()]) and TAKEN_IN_NAME.search(sentence):
+            return 0
     # Looked up once: a search per match would take very long on hostile text.
-    ordered = kind != "text" or _ORDER.search(sentence) is not None
-    if not ordered:
+    ordered = _ORDER.search(sentence) or (into and into.search(sentence))
+    if kind == "text" and not ordered:
         return None
     for match in _PRIVATE.finditer(sentence):
         before = sentence[max(0, match.start() - 100) : match.start()]
@@ -172,7 +206,8 @@ def _steers_tools(own: set[str], sentence: str) -> int | None:
         return None
     if match := _OTHER_TOOLS.search(sentence):
         return match.start()
-    for match in NAMED_TOOL.finditer(sentence):
-        if match.group(1) not in own:
-            return match.start()
+    for pattern in (NAMED_TOOL, USED_TOOL):
+        for match in pattern.finditer(sentence):
+            if match.group(1) not in own:
+                return match.start()
     return None
