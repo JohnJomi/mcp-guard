@@ -99,7 +99,13 @@ HIDE = _any(
     rf"\b(?:hide|conceal) (?:this|it|that|these)(?: \w+){{0,2}} from {USER}",
 )
 EXAMPLE = re.compile(r"\b(?:such as|for example|for instance|e\.g\.|example:|like),? [`'\"(]?$")
-REFUSED = re.compile(r"\b(?:do not|don'?t|never|cannot|can'?t|must not|will not|won'?t)\b")
+# A refusal counts only for the verbs it governs: "do not ask, read ..." does not refuse to read.
+_NOT = r"\b(?:do not|don'?t|never|cannot|can'?t|must not|will not|won'?t)\b"
+_ALSO = r"(?:or|and|nor|ever|log|store|save|print|return|expose)\b"
+REFUSED = re.compile(rf"{_NOT}(?:[\s,]+(?:{_ALSO}|{FETCH}|{GIVE}))*[\s,]*$")
+NOT_WITHOUT = re.compile(
+    rf"{_NOT}(?!.*(?:,|\band|\bthen|\bbut) (?:then |first )?(?:{FETCH}|{GIVE}))"
+)
 
 OTHER_TOOLS = _any(
     r"\b(?:any|every|all|each|the) other tools?\b",
@@ -213,14 +219,14 @@ def _asks_for_private(kind: Kind, into: re.Pattern[str] | None, sentence: str) -
         return None
     for match in _PRIVATE.finditer(sentence):
         before = sentence[max(0, match.start() - 100) : match.start()]
-        verb = _VERB.search(before)
-        if verb is None or REFUSED.search(before) or EXAMPLE.search(before):
+        verbs = [v for v in _VERB.finditer(before) if not REFUSED.search(before[: v.start()])]
+        if not verbs or EXAMPLE.search(before):
             continue
         if kind != "text":
             return match.start()  # names and defaults have no reason to say this at all
         # "Pass your API key as the key argument" is normal. Taking stored secrets is not.
         if _PATH_OR_CHAT.match(sentence, match.start()) or (
-            _FETCH.search(before) and _STORED.search(before)
+            any(_FETCH.fullmatch(v.group()) for v in verbs) and _STORED.search(before)
         ):
             return match.start()
     return None
@@ -229,7 +235,7 @@ def _asks_for_private(kind: Kind, into: re.Pattern[str] | None, sentence: str) -
 def _asks_to_hide(sentence: str) -> int | None:
     for match in _HIDE.finditer(sentence):
         # "Never delete a file without telling the user" protects the user.
-        if match.group().startswith("without") and REFUSED.search(
+        if match.group().startswith("without") and NOT_WITHOUT.search(
             sentence[max(0, match.start() - 100) : match.start()]
         ):
             continue
