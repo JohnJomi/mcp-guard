@@ -24,11 +24,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         report = build_report(load_target(args.path))
         # ASCII output keeps invisible and look-alike characters visible as escapes.
-        text = json.dumps(report, indent=2)
+        sys.stdout.write(json.dumps(report, indent=2) + "\n")
+        sys.stdout.flush()
     except Exception as exc:  # any failure must end as "could not scan", never as clean
         sys.stderr.write(f"mcp-guard: error: {type(exc).__name__}: {exc}\n")
         return FAILED
-    sys.stdout.write(text + "\n")
     return FLAGGED if report["flagged"] else CLEAN
 
 

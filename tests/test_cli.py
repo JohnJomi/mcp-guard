@@ -67,3 +67,13 @@ def test_the_installed_command_runs(snapshot: Path) -> None:
     command = Path(sys.executable).parent / "mcp-guard"
     done = subprocess.run([command, "check", snapshot], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and json.loads(done.stdout)["scanner"] == "mcp-guard"
+
+
+def test_a_report_that_cannot_be_written_exits_2(
+    snapshot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def closed(text: str) -> int:
+        raise BrokenPipeError("closed")
+
+    monkeypatch.setattr(sys.stdout, "write", closed)
+    assert cli.main(["check", str(snapshot)]) == cli.FAILED
