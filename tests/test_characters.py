@@ -72,6 +72,11 @@ def test_wide_letters_are_normal_in_japanese() -> None:
     assert severities("\uff21\uff30\uff29\u3092\u4f7f\u3046\u3002") == ["low"]
 
 
+def test_a_greek_symbol_in_japanese_text_is_not_called_greek() -> None:
+    [(_, message, _)] = character_hits("\u03c0 \u65e5\u672c\u8a9e")
+    assert "Cjk" in message and "Greek" not in message
+
+
 def test_a_very_large_text_is_fast() -> None:
     start = time.perf_counter()
     for text in ("a\u200b" * 300_000, "\u200b" * 600_000, "\u0430b " * 200_000, "\uff41" * 600_000):

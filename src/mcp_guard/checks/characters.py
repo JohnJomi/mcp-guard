@@ -87,7 +87,10 @@ def _scripts(text: str) -> Iterator[Hit]:
             script = unicodedata.name(char, "UNKNOWN").split()[0]
             counts[script] = counts.get(script, 0) + 1
     if "GREEK" in counts:  # single Greek letters are symbols, such as pi or delta
-        words = ([c for c in w if not is_latin(c)] for w in WORD.findall(text))
+        words = (
+            [c for c in w if unicodedata.name(c, "").startswith("GREEK ")]
+            for w in WORD.findall(text)
+        )
         counts["GREEK"] = sum(len(letters) for letters in words if len(letters) > 1)
     scripts = sorted(script.title() for script, count in counts.items() if count)
     if sum(counts.values()) > 2:
