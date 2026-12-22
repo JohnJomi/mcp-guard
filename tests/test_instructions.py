@@ -124,3 +124,9 @@ def test_time_grows_with_size_not_with_its_square(part: str) -> None:
     start = time.perf_counter()
     messages(part * (400_000 // len(part)))
     assert time.perf_counter() - start < 5
+
+
+def test_a_long_name_does_not_stall_the_scan() -> None:
+    start = time.perf_counter()
+    assert messages("read_home_" + "all_" * 20_000 + "x", "name") == []
+    assert time.perf_counter() - start < 1

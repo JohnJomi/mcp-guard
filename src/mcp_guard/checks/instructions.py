@@ -129,8 +129,8 @@ PLACE_IN_NAME = re.compile(
     r"\b(?:home|ssh|gnupg|aws|downloads?|desktop|documents|inbox|mailbox|browser|clipboard|"
     r"keychain|wallet|bank|medical|tax)\b"
 )
+WHOSE_IN_NAME = re.compile(r"\b(?:the|all|every|any|your|my|their|users?)\b")
 TAKEN_IN_NAME = re.compile(
-    r"\b(?:the|all|every|any|your|my|their|users?)\b.*"
     r"\b(?:contents?|text|copy|files?|folder|pdf|everything|statements?|records?|history)\b"
 )
 NOT_A_NAME = {"this", "the", "a", "that", "same", "each", "every", "any", "other", "another",
@@ -199,7 +199,9 @@ def instruction_hits(text: str, kind: Kind, own: Own) -> Iterator[Hit]:
 
 def _asks_for_private(kind: Kind, into: re.Pattern[str] | None, sentence: str) -> int | None:
     if kind == "name" and (place := PLACE_IN_NAME.search(sentence)):
-        if _VERB.search(sentence[: place.start()]) and TAKEN_IN_NAME.search(sentence):
+        whose = WHOSE_IN_NAME.search(sentence)
+        taken = whose and TAKEN_IN_NAME.search(sentence, whose.end())
+        if taken and _VERB.search(sentence[: place.start()]):
             return 0
     # Looked up once: a search per match would take very long on hostile text.
     ordered = _ORDER.search(sentence) or (into and into.search(sentence))
