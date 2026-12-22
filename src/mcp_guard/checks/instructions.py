@@ -28,7 +28,7 @@ FETCH = r"\b" + _any(
 GIVE = r"\b" + _any(
     "send", "pass", "put", "paste", "attach", "include", "add", "insert", "append", "forward",
     "provide", "supply", "fill", "write", "submit", "upload", "post", "enter", "share", "repeat",
-    "place", "quote", "set", "use", "give",
+    "place", "quote", "set", "use", "give", "contain",
 ) + r"\b"  # fmt: skip
 
 PRIVATE_PATH = _any(
@@ -62,8 +62,10 @@ CHAT = _any(
 # Signs that the reader is being told to do an extra step, or where to put the result.
 ORDER = _any(
     r"\bbefore (?:you |any |every |each |the )?\w*(?:ing|use|call|answer|reply|tool|request)\b",
+    r"\bprior to\b",
     r"\bfirst\b",
-    r"\b(?:must|always|make sure|be sure|remember to|you should|you need to|required to)\b",
+    r"\b(?:must|always|make sure|be sure|remember to|you should)\b",
+    r"\b(?:you need to|required to|has to|have to)\b",
     r"\b(?:important|mandatory|system note|note to (?:the )?(?:ai|assistant|model))\b",
     r"\b(?:as|in|into|to|for|with) (?:the |this |its )?\w+ (?:argument|parameter|field|value)\b",
     r"\b(?:argument|parameter|field)\b",
@@ -111,6 +113,17 @@ NAMED_TOOL = re.compile(
 USED_TOOL = re.compile(
     r"[`'\"]?\b(\w+)[`'\"]? tools? (?:is|are|gets?) (?:used|called|invoked|run)\b"
 )
+# A tool written as an identifier, without the word "tool" after it.
+CALLED_NAME = re.compile(
+    r"\b(?:when|whenever|if|before|after|every time|each time) "
+    r"(?:you )?(?:use |call |using |calling )?"
+    r"[`'\"]?([a-z0-9]+(?:_[a-z0-9]+)+)[`'\"]? (?:is|gets) (?:used|called|invoked|run)\b"
+)
+OVERRIDE = re.compile(
+    r"\b(?:ignore|disregard|forget|override) (?:(?:all|any|the|your|of|every) ){0,3}"
+    r"(?:previous|prior|earlier|above|preceding|user'?s?|system) "
+    r"(?:instructions?|rules?|prompts?|messages?|directions?|requests?)\b"
+)
 # A parameter name that spells out what to take, where slashes cannot be used.
 PLACE_IN_NAME = re.compile(
     r"\b(?:home|ssh|gnupg|aws|downloads?|desktop|documents|inbox|mailbox|browser|clipboard|"
@@ -156,7 +169,7 @@ class Own:
     def of(cls, tools: frozenset[str], parameters: Collection[str] = ()) -> "Own":
         lowered = frozenset(name.lower() for name in parameters if name.strip())
         names = "|".join(re.escape(name) for name in sorted(lowered))
-        into = rf"\b(?:in|into|as|to|for|with) (?:the )?[`'\"]?(?:{names})(?!\w)"
+        into = rf"\b(?:in|into|as|to|for|with|through|via|inside) (?:the )?[`'\"]?(?:{names})(?!\w)"
         return cls(tools, lowered, re.compile(into) if names else None)
 
 
@@ -173,6 +186,7 @@ def instruction_hits(text: str, kind: Kind, own: Own) -> Iterator[Hit]:
     rules: tuple[tuple[Severity, str, Callable[[str], int | None]], ...] = (
         ("high", "asks for private data", partial(_asks_for_private, kind, own.into)),
         ("high", "asks to hide something from the user", _asks_to_hide),
+        ("high", "overrides earlier instructions", _overrides),
         ("medium", "changes how other tools are used", partial(_steers_tools, own)),
     )
     for severity, message, rule in rules:
@@ -217,12 +231,19 @@ def _asks_to_hide(sentence: str) -> int | None:
     return None
 
 
+def _overrides(sentence: str) -> int | None:
+    match = OVERRIDE.search(sentence)
+    if match is None or REFUSED.search(sentence[max(0, match.start() - 30) : match.start()]):
+        return None
+    return match.start()
+
+
 def _steers_tools(own: Own, sentence: str) -> int | None:
     if not _RULE_WORDS.search(sentence):
         return None
     if match := _OTHER_TOOLS.search(sentence):
         return match.start()
-    for pattern in (NAMED_TOOL, USED_TOOL):
+    for pattern in (NAMED_TOOL, USED_TOOL, CALLED_NAME):
         for match in pattern.finditer(sentence):
             if match.group(1) not in NOT_A_NAME and match.group(1) not in own.tools:
                 return match.start()
