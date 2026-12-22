@@ -43,6 +43,7 @@ def _hits(text: str, kind: Kind, own: Own, layer: int = 0) -> Iterator[Hit]:
     if layer < MAX_LAYERS:
         for inner in decoded(text):
             # Harmless base64 is common, so only what is inside it counts.
-            for severity, message, evidence in _hits(inner, "text", own, layer + 1):
+            inside: Kind = "text" if kind == "text" else "value"
+            for severity, message, evidence in _hits(inner, inside, own, layer + 1):
                 if severity != "low":
                     yield "high", f"hidden in base64: {message}", evidence
