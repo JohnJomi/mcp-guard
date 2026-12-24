@@ -121,7 +121,8 @@ def check_code(target: Target) -> list[Finding] | None:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")  # odd escapes in the source are not our output
                 tree = ast.parse(text)
-        except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+        # Python 3.11 can also fail with a SystemError.
+        except (SyntaxError, ValueError, RecursionError, MemoryError, SystemError) as exc:
             reason = f"not fully checked: the file cannot be parsed ({type(exc).__name__}: {exc})"
             found.add("medium", reason, file)
         else:

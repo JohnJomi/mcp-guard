@@ -1,3 +1,4 @@
+import ast
 import base64
 import codecs
 import time
@@ -54,6 +55,22 @@ def test_a_file_that_cannot_be_parsed_is_medium_and_the_others_are_read(source: 
     assert unread.severity == "medium" and unread.message.startswith("not fully checked")
     assert unread.evidence == "f0.py"
     assert note.severity == "low" and note.evidence == "f1.py:2: os.system('ls')"
+
+
+def test_an_error_inside_the_parser_does_not_lose_the_other_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parse = ast.parse
+
+    def broken(text: str) -> ast.Module:
+        if text == "bad":
+            raise SystemError("error return without exception set")
+        return parse(text)
+
+    monkeypatch.setattr(ast, "parse", broken)
+    unread, note = scan("bad", "exec(x)")
+    assert unread.severity == "medium" and "SystemError" in unread.message
+    assert note.evidence.startswith("f1.py:1")
 
 
 def test_findings_are_part_of_the_report() -> None:
