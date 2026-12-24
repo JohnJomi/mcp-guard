@@ -419,6 +419,27 @@ def test_every_kind_of_parameter_reaches_the_functions_inside() -> None:
         assert shown(tool(line, parameters), "medium"), parameters
 
 
+def in_class(parameters: str, line: str, before: str = "") -> str:
+    return (
+        f"import os\nclass Server:\n    {before}\n    @mcp.tool()\n"
+        f"    def act({parameters}):\n        {line}\n"
+    )
+
+
+def test_self_of_a_method_is_not_a_tool_parameter() -> None:
+    assert not shown(in_class("self, text", "os.system(self.command)"), "medium")
+    assert not shown(in_class("cls", "os.system(cls.command)", "@classmethod"), "medium")
+    assert shown(in_class("self, text", "os.system(text)"), "medium")
+
+
+def test_self_counts_where_it_is_an_ordinary_name() -> None:
+    assert shown(tool("os.system(self)", "self"), "medium")
+    assert shown(in_class("text, self", "os.system(self)"), "medium")
+    assert shown(in_class("text", "os.system(text)"), "medium")
+    inner = "class A: pass\n    @tool\n    def inner(self): os.system(self)"
+    assert shown(tool(inner), "medium")
+
+
 def test_an_inner_parameter_hides_the_one_of_the_tool() -> None:
     assert not shown(tool("def inner(text): os.system(text)"), "medium")
 

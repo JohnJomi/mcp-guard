@@ -108,6 +108,7 @@ _NOTES = dict.fromkeys(("shell", "program", "start"), "runs a program")
 _NOTES |= {"code": "runs Python code", **dict.fromkeys(("download", "network"), "uses the network")}
 # A call that is given code or a command: what it is, its line, and the kind of call.
 _Sink = tuple[str, int, str]
+_Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
 def check_code(target: Target) -> list[Finding] | None:
@@ -155,7 +156,7 @@ class _Found:
 
 
 class _Place(NamedTuple):  # what is around a node
-    # Parameter -> whether it belongs to a tool and can hold any text. Python allows 100 levels.
+    # Parameter -> whether it belongs to a tool and can hold any text; "" marks a class body.
     scope: ChainMap[str, bool] = ChainMap()
     sink: _Sink | None = None  # the nearest call whose code or command this is part of
     in_call: bool = False
@@ -227,9 +228,11 @@ class _File:
         if isinstance(node, ast.Call):
             self.call(node, place)
             place = place._replace(in_call=True)
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            body = _Place(place.scope.new_child(self.parameters(node)))
+        elif isinstance(node, _Function):
+            body = _Place(place.scope.new_child(self.parameters(node, "" in place.scope.maps[0])))
             return ((c, body if isinstance(c, ast.stmt) else place) for c in children)
+        elif isinstance(node, ast.ClassDef):
+            place = place._replace(scope=place.scope.new_child({"": False}))
         elif isinstance(node, ast.IfExp):
             return (node.test, place._replace(sink=None)), (node.body, place), (node.orelse, place)
         elif isinstance(node, ast.Subscript):
@@ -247,13 +250,15 @@ class _File:
             place = place._replace(sink=None)
         return ((child, place) for child in children)
 
-    def parameters(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, bool]:
+    def parameters(self, node: _Function, method: bool) -> dict[str, bool]:
         """Return them all: those of a plain function hide the names around it."""
         makers = (d.func if isinstance(d, ast.Call) else d for d in node.decorator_list)
         tool = any(".".join(_dotted(maker)).strip(".").split(".")[-1] == "tool" for maker in makers)
-        a, found = node.args, {}
+        a, found = node.args, dict[str, bool]()
         for p in (*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))):
-            found[p.arg] = tool and not (p.annotation and self.is_fixed(p.annotation))
+            is_self = method and not found and p.arg in ("self", "cls")
+            free = not (p.annotation and self.is_fixed(p.annotation))
+            found[p.arg] = tool and free and not is_self
         return found
 
     def is_fixed(self, annotation: ast.expr) -> bool:
