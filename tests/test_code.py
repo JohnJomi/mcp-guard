@@ -1133,3 +1133,18 @@ def test_a_flood_of_notes_does_not_hide_a_high_finding() -> None:
     found = scan(*[flood] * 5, "import base64\nexec(base64.b64decode(x))", flood)
     assert len(found) == MAX_FINDINGS
     assert found[0].severity == "high" and found[0].evidence.startswith("f5.py:2: ")
+
+
+def test_findings_carry_the_whole_path_and_the_line() -> None:
+    deep = "/".join(["folder"] * 40) + "/s.py"
+    sources = {deep: "import os\n\nos.system('ls')", "bad.py": "\n("}
+    found = check_code(Target(None, sources, source_folder="source/")) or []
+    assert [(f.severity, f.file, f.line) for f in found] == [
+        ("medium", "source/bad.py", None),
+        ("low", f"source/{deep}", 3),
+    ]
+
+
+def test_the_note_about_a_flood_has_no_place() -> None:
+    note = scan("eval('x')\n" * (MAX_FINDINGS + 1))[-1]
+    assert "more not listed" in note.message and (note.file, note.line) == (None, None)

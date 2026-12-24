@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -133,11 +134,11 @@ def changes_since(pins: Pins) -> Callable[[Target], list[Finding]]:
         for name in sorted(pins.keys() - seen):
             message = f"the tool {name[:MAX_TEXT]!a} was pinned and is no longer there"
             found.append(Finding(NAME, "low", name, message, ""))
-        if len(found) <= MAX_FINDINGS:
-            return found
-        left = len(found) - MAX_FINDINGS + 1
-        note = Finding(NAME, "low", None, f"{left} more changes are not listed", "")
-        return [*found[: MAX_FINDINGS - 1], note]
+        if len(found) > MAX_FINDINGS:
+            left = len(found) - MAX_FINDINGS + 1
+            note = Finding(NAME, "low", None, f"{left} more changes are not listed", "")
+            found = [*found[: MAX_FINDINGS - 1], note]
+        return [replace(finding, file=target.snapshot) for finding in found]
 
     return check
 

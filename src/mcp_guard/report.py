@@ -1,7 +1,6 @@
 """Run the checks over a target and build the JSON report."""
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict
 from importlib.metadata import version
 from typing import Any
 
@@ -15,6 +14,7 @@ CHECKS: dict[str, Check] = {
     metadata.NAME: metadata.check_metadata,
     code.NAME: code.check_code,
 }
+FIELDS = ("check", "severity", "tool", "message", "evidence")  # of a finding in the report
 FLAGGING = {"medium", "high"}  # low findings are notes, such as honest text in another script
 
 
@@ -41,5 +41,5 @@ def build_report(target: Target, checks: Mapping[str, Check] = CHECKS) -> dict[s
         "checks_run": run,
         "skipped": list(target.skipped),
         "flagged": any(finding.severity in FLAGGING for finding in findings),
-        "findings": [asdict(finding) for finding in findings],
+        "findings": [{name: getattr(f, name) for name in FIELDS} for f in findings],
     }

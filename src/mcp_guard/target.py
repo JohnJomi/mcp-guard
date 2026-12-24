@@ -26,6 +26,9 @@ class Target:
     metadata: dict[str, Any] | None  # None when there is only source code
     sources: dict[str, str] = field(default_factory=dict)  # relative path -> text
     skipped: tuple[str, ...] = ()  # folders that were not read
+    # Where these are inside the scanned folder, or beside a snapshot that was given as a file.
+    snapshot: str = SNAPSHOT
+    source_folder: str = ""  # empty, or it ends with a slash; `sources` and `skipped` are in it
 
 
 def load_target(path: Path) -> Target:
@@ -34,7 +37,7 @@ def load_target(path: Path) -> Target:
         if path.is_file():
             if path.suffix.lower() != ".json":
                 raise TargetError(f"{path}: expected a .json snapshot or a folder")
-            return Target(_snapshot(path))
+            return Target(_snapshot(path), snapshot=path.name)
         if path.is_dir():
             return _folder(path)
     except OSError as exc:
@@ -52,7 +55,8 @@ def _folder(path: Path) -> Target:
     sources, skipped = _sources(root)
     if metadata is None and not sources:
         raise TargetError(f"{path}: no {SNAPSHOT} and no Python files")
-    return Target(metadata, sources, skipped)
+    source_folder = "" if root == path else f"{SOURCE}/"
+    return Target(metadata, sources, skipped, source_folder=source_folder)
 
 
 def _read(path: Path) -> str:

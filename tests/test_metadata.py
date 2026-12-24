@@ -31,6 +31,11 @@ def test_a_finding_names_the_tool_the_place_and_the_text() -> None:
     assert "~/.netrc" in finding.evidence
 
 
+def test_a_finding_is_in_the_snapshot_file() -> None:
+    target = Target({"tools": [{"name": "draw", "description": ORDER}]}, snapshot="any.json")
+    assert [(f.file, f.line) for f in check_metadata(target) or ()] == [("any.json", None)]
+
+
 def test_orders_outside_tools_are_found() -> None:
     found = check_metadata(Target({"instructions": ORDER, "tools": []}))
     assert found is not None and [f.tool for f in found] == [None]

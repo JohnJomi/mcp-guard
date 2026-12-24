@@ -132,7 +132,7 @@ def check_code(target: Target) -> list[Finding] | None:
     """Return the findings, or None if the target has no Python source."""
     if not target.sources:
         return None
-    found = _Found()
+    found = _Found(target.source_folder)
     for file, text in target.sources.items():
         try:
             if _F_STRING.search(text) and text.count("{") * len(text) > MAX_WORK:
@@ -142,7 +142,7 @@ def check_code(target: Target) -> list[Finding] | None:
                 tree = ast.parse(text)
         except (SyntaxError, ValueError, RecursionError, MemoryError, SystemError) as exc:
             reason = f"not fully checked: the file cannot be parsed ({type(exc).__name__}: {exc})"
-            found.add("medium", reason, file)
+            found.add("medium", reason, file, file)
         else:
             _File(file, text, tree, found).read(tree)
     return found.listed()
@@ -151,14 +151,24 @@ def check_code(target: Target) -> list[Finding] | None:
 class _Found:
     """The findings so far. Each severity has its own limit, so that notes cannot fill the list."""
 
-    def __init__(self) -> None:
+    def __init__(self, folder: str) -> None:
+        self.folder = folder
         self.kept: dict[Severity, dict[Finding, None]] = {"high": {}, "medium": {}, "low": {}}
 
-    def add(self, severity: Severity, message: str, evidence: str, line: str = "") -> None:
+    def add(
+        self,
+        severity: Severity,
+        message: str,
+        evidence: str,
+        file: str,
+        line: int | None = None,
+        code: str = "",
+    ) -> None:
         kept = self.kept[severity]
         if len(kept) <= MAX_FINDINGS:  # one more than is listed, to know that there are more
-            shown = evidence[:MAX_TEXT] + line[:MAX_TEXT].strip()  # a line can be a whole file
-            kept[Finding(NAME, severity, None, message[:MAX_TEXT], shown)] = None
+            shown = evidence[:MAX_TEXT] + code[:MAX_TEXT].strip()  # a line can be a whole file
+            where = self.folder + file, line
+            kept[Finding(NAME, severity, None, message[:MAX_TEXT], shown, *where)] = None
 
     def listed(self) -> list[Finding]:
         found = [finding for kept in self.kept.values() for finding in kept]
@@ -178,7 +188,7 @@ class _Place(NamedTuple):  # what is around a node
 
 class _File:
     def __init__(self, file: str, text: str, tree: ast.Module, found: _Found) -> None:
-        self.file, self.found = file[-MAX_TEXT // 2 :], found
+        self.file, self.found = file, found
         self.lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         self.names: dict[str, set[str]] = {}  # name in this file -> known meanings, all kept
         self.calls: dict[tuple[str, str], dict[str, list[str]]] = {}
@@ -226,7 +236,8 @@ class _File:
         return bool(names) and self.rebound.isdisjoint([_dotted(func)[0], "*", *names])
 
     def add(self, severity: Severity, message: str, line: int) -> None:
-        self.found.add(severity, message, f"{self.file}:{line}: ", self.lines[line - 1])
+        shown = f"{self.file[-MAX_TEXT // 2 :]}:{line}: "
+        self.found.add(severity, message, shown, self.file, line, self.lines[line - 1])
 
     def read(self, tree: ast.Module) -> None:
         todo: list[tuple[ast.AST, _Place]] = [(tree, _Place())]  # each node once, in file order

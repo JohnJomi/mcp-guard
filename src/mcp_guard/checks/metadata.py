@@ -31,7 +31,7 @@ def check_metadata(target: Target) -> Iterable[Finding] | None:
     default = Own.of(tools)
     carriers = _carriers(found, places)
     return [
-        _finding(text, hit)
+        _finding(text, hit, target.snapshot)
         for text in found
         for hit in _hits(text.text, text.kind, own.get(text.tool, default), carriers(text))
     ]
@@ -68,9 +68,9 @@ def _carriers(found: list[Text], places: dict[str, str]) -> Callable[[Text], Car
     return of
 
 
-def _finding(text: Text, hit: Hit) -> Finding:
+def _finding(text: Text, hit: Hit, file: str) -> Finding:
     severity, message, evidence = hit
-    return Finding(NAME, severity, text.tool, f"{text.place}: {message}", evidence)
+    return Finding(NAME, severity, text.tool, f"{text.place}: {message}", evidence, file)
 
 
 def _hits(text: str, kind: Kind, own: Own, carriers: Carriers, layer: int = 0) -> Iterator[Hit]:

@@ -40,3 +40,8 @@ def test_a_finding_cannot_be_changed() -> None:
     finding = Finding(**GOOD)
     with pytest.raises(FrozenInstanceError):
         finding.severity = "low"  # type: ignore[misc]
+
+
+def test_the_place_does_not_make_a_finding_another_one() -> None:
+    here, there = Finding(**GOOD, file="a.py", line=1), Finding(**GOOD, file="b.py", line=2)
+    assert here == there and len({here, there}) == 1

@@ -24,6 +24,7 @@ def test_a_snapshot_file_gives_metadata_and_no_source(tmp_path: Path) -> None:
     assert target.metadata is not None and target.metadata["tools"] == [{"name": "add"}]
     assert target.metadata["prompts"] == target.metadata["resources"] == []
     assert target.sources == {}
+    assert target.snapshot == "any-name.json"
 
 
 def test_a_case_folder_gives_metadata_and_only_the_source_folder(tmp_path: Path) -> None:
@@ -35,6 +36,7 @@ def test_a_case_folder_gives_metadata_and_only_the_source_folder(tmp_path: Path)
     (tmp_path / "source" / "notes.txt").write_text("not code")
     target = load_target(tmp_path)
     assert target.sources == {"server.py": "x = 1", "pkg/util.PY": "y = 2"}
+    assert target.snapshot == "snapshot.json" and target.source_folder == "source/"
 
 
 def test_a_source_folder_without_a_snapshot_is_code_only(tmp_path: Path) -> None:
@@ -45,6 +47,7 @@ def test_a_source_folder_without_a_snapshot_is_code_only(tmp_path: Path) -> None
     target = load_target(tmp_path)
     assert target.metadata is None and target.sources == {"server.py": "x = 1"}
     assert target.skipped == (".venv", "__pycache__")
+    assert target.source_folder == ""
 
 
 def test_odd_characters_are_loaded_unchanged(tmp_path: Path) -> None:

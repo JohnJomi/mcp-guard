@@ -39,6 +39,14 @@ def test_findings_from_every_check_are_collected() -> None:
     ]
 
 
+def test_the_place_of_a_finding_is_not_in_the_json_report() -> None:
+    def placed(target: Target) -> Iterable[Finding]:
+        return [Finding("demo", "low", None, "m", "e", file="s.py", line=3)]
+
+    [finding] = build_report(TARGET, {"a": placed})["findings"]
+    assert list(finding) == ["check", "severity", "tool", "message", "evidence"]
+
+
 def test_low_findings_are_reported_but_do_not_flag() -> None:
     def note(target: Target) -> Iterable[Finding]:
         return [Finding("demo", "low", None, "m", "e")]

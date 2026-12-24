@@ -269,3 +269,13 @@ def test_pin_then_check_from_the_command_line(
 
     assert cli.main(["check", str(v2)]) == cli.CLEAN  # nothing to compare with
     assert "changes" not in json.loads(capsys.readouterr().out)["checks_run"]
+
+
+def test_every_finding_is_in_the_snapshot_file(tmp_path: Path) -> None:
+    path = tmp_path / "pins.json"
+    path.write_text(changes.pins_text(server(ADD, LIST)))
+    check = changes.changes_since(changes.load_pins(path))
+    many = [{"name": f"new{i}"} for i in range(changes.MAX_FINDINGS)]
+    found = check(Target({"tools": [{"name": "add"}, {}, *many]}, snapshot="any.json"))
+    assert len(found) == changes.MAX_FINDINGS
+    assert {(f.file, f.line) for f in found} == {("any.json", None)}
