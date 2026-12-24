@@ -101,3 +101,11 @@ def test_the_real_check_flags_and_notes(tmp_path: Path, capsys: pytest.CaptureFi
     assert cli.main(["check", str(path)]) == cli.CLEAN
     [finding] = json.loads(capsys.readouterr().out)["findings"]
     assert finding["severity"] == "low"
+
+
+def test_a_file_that_cannot_be_parsed_exits_1_with_a_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "server.py").write_text("def broken(:")
+    assert cli.main(["check", str(tmp_path)]) == cli.FLAGGED
+    assert "not fully checked" in json.loads(capsys.readouterr().out)["findings"][0]["message"]

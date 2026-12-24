@@ -1,7 +1,8 @@
 """The `mcp-guard` command.
 
-Exit codes: 0 not flagged, 1 flagged (a medium or high finding), 2 the input could not be scanned
-in full. Low findings are notes: they are in the report but do not change the exit code.
+Exit codes: 0 not flagged, 1 flagged (a medium or high finding), 2 no report, because the input
+could not be read or a check failed. A Python file that cannot be parsed is a medium finding, so it
+exits with 1. Low findings are notes: they are in the report but do not change the exit code.
 """
 
 import argparse
