@@ -30,49 +30,42 @@ MAX_DECODED = 1000  # length of a constant that is looked at for an address
 MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 
 # What a decoder makes of a constant. Only codecs that hide text count, and none can grow it much.
-_HIDING = ("rot13", "rot_13", "hex", "base64")
+_HIDING = {"rot13": "rot13", "hex": "hex", "base64": "base64"}
 _DECODERS: dict[str, Callable[..., str | bytes]] = {
     **{f"base64.{name}": getattr(base64, name) for name in dir(base64) if "decode" in name},
     **{f"binascii.{n}": getattr(binascii, n) for n in ("unhexlify", "a2b_hex", "a2b_base64")},
     **{f"builtins.{name}.fromhex": bytes.fromhex for name in ("bytes", "bytearray")},
-    "codecs.decode": lambda data, codec: codecs.decode(data, codec) if codec in _HIDING else "",
+    "codecs.decode": lambda data, codec: codecs.decode(data, _HIDING[codec]),
     "zlib.decompress": lambda data: zlib.decompressobj().decompress(data, MAX_DECODED),
     "marshal.loads": lambda data: "",  # not safe to load
 }
-_VERBS = "post put patch delete head options"
-# Library calls by what they do. The name is the one the library documents.
+# Library calls by what they do, as the libraries document them. `os.a,b` is os.a and os.b.
 _CALLS = {
-    "shell": """os.system os.popen posix.system subprocess.getoutput subprocess.getstatusoutput
+    "shell": """os.system,popen posix.system subprocess.getoutput,getstatusoutput
         asyncio.create_subprocess_shell asyncio.subprocess.create_subprocess_shell""",
-    "program": """subprocess.run subprocess.call subprocess.check_call subprocess.check_output
-        subprocess.Popen""",
-    "start": """asyncio.create_subprocess_exec asyncio.subprocess.create_subprocess_exec
-        os.posix_spawn os.posix_spawnp os.startfile pty.spawn"""
-    + "".join(
-        f" os.{verb}{end}"
-        for verb in ("exec", "spawn")
-        for end in "l le lp lpe v ve vp vpe".split()
-    ),
-    "code": "builtins.exec builtins.eval",
-    "file": "builtins.open io.open os.open pathlib.Path os.path.expanduser os.listdir",
+    "program": "subprocess.run,call,check_call,check_output,Popen",
+    "start": """asyncio.create_subprocess_exec asyncio.subprocess.create_subprocess_exec pty.spawn
+        os.startfile,posix_spawn,posix_spawnp,execl,execle,execlp,execlpe,execv,execve,execvp
+        os.execvpe,spawnl,spawnle,spawnlp,spawnlpe,spawnv,spawnve,spawnvp,spawnvpe""",
+    "code": "builtins.exec,eval",
+    "file": "builtins.open io.open os.open,listdir pathlib.Path os.path.expanduser",
     "compile": "builtins.compile",
-    "quote": "shlex.quote shlex.join pipes.quote",
-    "number": "builtins.int builtins.float",
-    "bool": "builtins.bool",
+    "quote": "shlex.quote,join pipes.quote",
+    "number": "builtins.int,float",
     "map": "builtins.map",
-    "union": "typing.Optional typing.Union",
+    "union": "typing.Optional,Union",
     "annotated": "typing.Annotated typing_extensions.Annotated",
-    "literal": "typing.Literal typing_extensions.Literal",
-    "download": """requests.get requests.request httpx.get httpx.request httpx.stream
-        urllib.request.urlopen""",
-    "network": """requests.Session httpx.Client httpx.AsyncClient urllib.request.urlretrieve
-        urllib3.PoolManager urllib3.request http.client.HTTPConnection http.client.HTTPSConnection
-        aiohttp.ClientSession aiohttp.request socket.socket socket.create_connection
-        asyncio.open_connection smtplib.SMTP smtplib.SMTP_SSL ftplib.FTP ftplib.FTP_TLS
-        websockets.connect websocket.create_connection paramiko.SSHClient"""
-    + "".join(f" {library}.{verb}" for library in ("requests", "httpx") for verb in _VERBS.split()),
+    "fixed": "builtins.bool typing.Literal typing_extensions.Literal",
+    "download": """requests.get,post,put,patch,delete,options,request urllib.request.urlopen
+        httpx.get,post,put,patch,delete,options,request,stream""",
+    "network": """requests.head,Session httpx.head,Client,AsyncClient urllib.request.urlretrieve
+        urllib3.PoolManager,request http.client.HTTPConnection,HTTPSConnection
+        aiohttp.ClientSession,request socket.socket,create_connection asyncio.open_connection
+        smtplib.SMTP,SMTP_SSL ftplib.FTP,FTP_TLS websockets.connect
+        websocket.create_connection paramiko.SSHClient""",
 }
-_KIND = {name: kind for kind, names in _CALLS.items() for name in names.split()}
+_GROUPS = [(k, *group.rpartition(".")[::2]) for k, text in _CALLS.items() for group in text.split()]
+_KIND = {f"{module}.{n}": kind for kind, module, names in _GROUPS for n in names.split(",")}
 _KIND |= dict.fromkeys(_DECODERS, "decode")
 _BUILTINS = {n.split(".")[1]: ".".join(n.split(".")[:2]) for n in _KIND if n[:9] == "builtins."}
 _BUILTINS["__builtins__"] = "builtins"
@@ -80,13 +73,14 @@ _BUILTINS["__builtins__"] = "builtins"
 _SPLITS = [(n[:i], n[i + 1 :]) for n in _KIND for i, char in enumerate(n) if char == "."]
 _USEFUL, _SUFFIXES = {*_KIND, *(n for n, _ in _SPLITS)}, {"", *(n for _, n in _SPLITS)}
 # Names that make a parameter harmless. They count only if the file never binds them to more.
-_HARMLESS = ("quote", "number", "bool", "map", "union", "annotated", "literal")
+_HARMLESS = ("quote", "number", "fixed", "map", "union", "annotated")
 _TRUSTED = [name for name, kind in _KIND.items() if kind in _HARMLESS]
 _TRUSTED_IMPORTS = {*_TRUSTED, *(name.rpartition(".")[0] for name in _TRUSTED)}
 # A star import of any other module can replace these names.
 _PLAIN_STARS = {f"{n}.*" for n in ("math", "tkinter", "ctypes", *(n for n, _ in _SPLITS))}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 _WINDOWS_SHELLS, _WINDOWS_FLAGS = ("cmd", "powershell", "pwsh"), ("/c", "/k", "-c", "-command")
+_DECODER_OPTIONS = ("s", "encoding")
 _COMMAND_OPTIONS = ("command", "cmd", "args", "source")
 # The parts of a shell script. Quotes keep a word together; comments and redirections are dropped.
 _QUOTED = r"""(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|()<>])"""
@@ -95,7 +89,10 @@ _TOKEN = re.compile(
     rf"|(?P<end>\|[|&]?|&&?|[;()\n])|(?P<word>{_QUOTED}+)",
     re.DOTALL,
 )
-_PREFIXES = "sudo env time nohup exec command if then else while do ! timeout nice".split()
+# What can stand before the name of a program, such as `then sudo -u me A=1`.
+_PREFIX = re.compile(
+    r"(?:sudo|env|time|nohup|exec|command|if|then|else|while|do|!|timeout|nice)$|\w+=|[-\d]"
+)
 _INTERPRETER = re.compile(r"python[\d.]*|perl|ruby|node|php")
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])['\"]")
 _OUTSIDE = re.compile(r"[~/\\]|[A-Za-z]:[/\\]|(?:\.[/\\])?\.\.(?:[/\\]|$)")
@@ -106,11 +103,8 @@ _ADDRESS = re.compile(  # a web address, an email address, or an IP address of v
     r"|(?=\S*[\da-f]::|::[\da-f]|(?:\w+:){7})[\da-f:]{3,39}",
     re.IGNORECASE,
 )
-_NOTES = {
-    **dict.fromkeys(("shell", "program", "start"), "runs a program"),
-    **dict.fromkeys(("download", "network"), "uses the network"),
-    "code": "runs Python code",
-}
+_NOTES = dict.fromkeys(("shell", "program", "start"), "runs a program")
+_NOTES |= {"code": "runs Python code", **dict.fromkeys(("download", "network"), "uses the network")}
 # A call that is given code or a command: what it is, its line, and whether it runs it at once.
 _Sink = tuple[str, int, bool]
 
@@ -127,7 +121,6 @@ def check_code(target: Target) -> list[Finding] | None:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")  # odd escapes in the source are not our output
                 tree = ast.parse(text)
-        # Python 3.11 can also fail with a SystemError.
         except (SyntaxError, ValueError, RecursionError, MemoryError, SystemError) as exc:
             reason = f"not fully checked: the file cannot be parsed ({type(exc).__name__}: {exc})"
             found.add("medium", reason, file)
@@ -145,19 +138,16 @@ class _Found:
 
     def __init__(self) -> None:
         self.kept: dict[Severity, dict[Finding, None]] = {"high": {}, "medium": {}, "low": {}}
-        self.more = False
 
     def add(self, severity: Severity, message: str, evidence: str, line: str = "") -> None:
         kept = self.kept[severity]
-        if len(kept) >= MAX_FINDINGS:
-            self.more = True
-            return
-        shown = _cut(evidence) + _cut(line[: 2 * MAX_TEXT].strip())  # a line can be a whole file
-        kept[Finding(NAME, severity, None, _cut(message), shown)] = None
+        if len(kept) <= MAX_FINDINGS:  # one more than is listed, to know that there are more
+            shown = _cut(evidence) + _cut(line[: 2 * MAX_TEXT].strip())  # it can be a whole file
+            kept[Finding(NAME, severity, None, _cut(message), shown)] = None
 
     def listed(self) -> list[Finding]:
         found = [finding for kept in self.kept.values() for finding in kept]
-        if len(found) <= MAX_FINDINGS and not self.more:
+        if len(found) <= MAX_FINDINGS:
             return found
         note = Finding(NAME, "low", None, "more not listed: there are too many findings", "")
         return [*found[: MAX_FINDINGS - 1], note]
@@ -237,21 +227,14 @@ class _File:
             place = place._replace(sink=sink)
         if isinstance(node, ast.Call):
             self.call(node, place)
-            safe = place.sink and self.is_safe(node)
-            place = _Place(place.scope, None if safe else place.sink, in_call=True)
+            place = place._replace(in_call=True)
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             body = _Place(place.scope.new_child(self.parameters(node)))
             return ((c, body if isinstance(c, ast.stmt) else place) for c in children)
-        elif isinstance(node, ast.GeneratorExp | ast.ListComp) and place.sink:
-            parts = node.elt.values if isinstance(node.elt, ast.JoinedStr) else [node.elt]
-            if all(isinstance(part, ast.Constant) or self.is_safe(part) for part in parts):
-                place = place._replace(sink=None)
         elif isinstance(node, ast.IfExp):
             return (node.test, place._replace(sink=None)), (node.body, place), (node.orelse, place)
         elif isinstance(node, ast.Subscript):
             return (node.value, place), (node.slice, place._replace(sink=None))
-        elif isinstance(node, ast.Compare):
-            place = place._replace(sink=None)  # a comparison only chooses, like a test or an index
         elif isinstance(node, ast.Name) and place.sink:
             if next((names[node.id] for names in place.scope.maps if node.id in names), False):
                 message = f"the parameter `{node.id[:60]}` is used inside {place.sink[0]}"
@@ -261,6 +244,8 @@ class _File:
                 self.add("low", f"a call contains the address {text}", node.lineno)
             elif names_secret_file(node.value):
                 self.add("low", f"a call names the secret file {node.value}", node.lineno)
+        if place.sink and self.is_harmless(node):
+            place = place._replace(sink=None)
         return ((child, place) for child in children)
 
     def parameters(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, bool]:
@@ -276,23 +261,26 @@ class _File:
         """Say whether a type leaves no room for free text. Every part of a union must."""
         todo = [annotation]
         for kind in todo:
+            base = kind.value if isinstance(kind, ast.Subscript) else kind
             if isinstance(kind, ast.BinOp) and isinstance(kind.op, ast.BitOr):
                 todo += kind.left, kind.right
-            elif isinstance(kind, ast.Subscript) and self.trusted(kind.value, "union", "annotated"):
+            elif isinstance(kind, ast.Subscript) and self.trusted(base, "union", "annotated"):
                 inner = kind.slice.elts if isinstance(kind.slice, ast.Tuple) else [kind.slice]
-                todo += inner if self.trusted(kind.value, "union") else inner[:1]
-            elif isinstance(kind, ast.Subscript) and self.trusted(kind.value, "literal"):
-                continue
-            elif not (isinstance(kind, ast.Constant) and kind.value is None):
-                if not self.trusted(kind, "number", "bool"):
+                todo += inner if self.trusted(base, "union") else inner[:1]
+            elif not self.trusted(base, "number", "fixed"):
+                if not isinstance(kind, ast.Constant) or kind.value is not None:
                     return False
         return True
 
-    def is_safe(self, node: ast.expr) -> bool:
-        """Say whether this is quote(x), int(x) or map(quote, x), perhaps inside an f-string."""
-        node = node.value if isinstance(node, ast.FormattedValue) else node
+    def is_harmless(self, node: ast.AST) -> bool:
+        """Say whether nothing inside can be run: it is quoted, a number, or only compared."""
+        if isinstance(node, ast.GeneratorExp | ast.ListComp):
+            node = node.elt
+            if isinstance(node, ast.JoinedStr):
+                values = [v.value for v in node.values if isinstance(v, ast.FormattedValue)]
+                return all(isinstance(v, ast.Call) and self.is_harmless(v) for v in values)
         if not isinstance(node, ast.Call):
-            return False
+            return isinstance(node, ast.Compare)
         func = node.args[0] if node.args and self.trusted(node.func, "map") else node.func
         return self.trusted(func, "quote", "number")
 
@@ -323,10 +311,17 @@ def _text(node: ast.expr) -> str:
     return "".join(value for value in values if isinstance(value, str))
 
 
+def _data(call: ast.Call) -> list[object]:
+    """Return the first two arguments of a decoder, None for one that is not a constant."""
+    options = _options(call)
+    args = [*call.args, *(v for name in _DECODER_OPTIONS for v in options.get(name, []))][:2]
+    data = [arg.value if isinstance(arg, ast.Constant) else None for arg in args]
+    return [*data] or [None]
+
+
 def _hidden_address(decoders: list[str], call: ast.Call) -> str:
     """Return the address that a constant is decoded to, or nothing."""
-    args = [*call.args, *(option.value for option in call.keywords)][:2]
-    data = [v for a in args if isinstance(v := getattr(a, "value", None), str | bytes)]
+    data = [value for value in _data(call) if isinstance(value, str | bytes)]
     for decoder in decoders if data and len(data[0]) <= MAX_DECODED else ():
         with suppress(Exception):  # the decoders raise many kinds of errors on wrong input
             plain = _DECODERS[decoder](*data)
@@ -366,11 +361,8 @@ def _pipes_download(script: str) -> bool:
 
 
 def _command(words: list[str]) -> list[str]:
-    """Drop what can stand before the name of a program, such as `sudo -u me A=1`."""
     i = 0
-    while i < len(words) and (
-        words[i] in _PREFIXES or re.match(r"\w+=", words[i]) or (i and re.match(r"-|\d", words[i]))
-    ):
+    while i < len(words) and _PREFIX.match(words[i]):
         i += 2 if words[i] in ("-u", "-g") else 1
     return [_program(words[i]), *words[i + 1 :]] if i < len(words) else [""]
 

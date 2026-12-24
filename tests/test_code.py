@@ -492,6 +492,12 @@ def test_no_meaning_of_a_name_can_hide_another() -> None:
     assert shown(imports + LIBRARIES + "s(base64.b64decode(x), 1, 2)", "high")
 
 
+@pytest.mark.parametrize("library", ["requests", "httpx"])
+@pytest.mark.parametrize("verb", ["get", "post", "put", "patch", "delete", "request"])
+def test_every_download_that_is_run_is_high(library: str, verb: str) -> None:
+    assert len(shown(f"{LIBRARIES}exec({library}.{verb}(u).text)", "high")) == 1
+
+
 # A shell command that pipes a download into an interpreter
 
 
