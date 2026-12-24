@@ -33,10 +33,8 @@ MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 _HIDING = ("rot13", "rot_13", "hex", "base64")
 _DECODERS: dict[str, Callable[..., str | bytes]] = {
     **{f"base64.{name}": getattr(base64, name) for name in dir(base64) if "decode" in name},
-    **{f"binascii.{name}": getattr(binascii, name) for name in ("unhexlify", "a2b_hex")},
-    "binascii.a2b_base64": binascii.a2b_base64,
-    "builtins.bytes.fromhex": bytes.fromhex,
-    "builtins.bytearray.fromhex": bytes.fromhex,
+    **{f"binascii.{n}": getattr(binascii, n) for n in ("unhexlify", "a2b_hex", "a2b_base64")},
+    **{f"builtins.{name}.fromhex": bytes.fromhex for name in ("bytes", "bytearray")},
     "codecs.decode": lambda data, codec: codecs.decode(data, codec) if codec in _HIDING else "",
     "zlib.decompress": lambda data: zlib.decompressobj().decompress(data, MAX_DECODED),
     "marshal.loads": lambda data: "",  # not safe to load
@@ -90,13 +88,15 @@ _PLAIN_STARS = {f"{n}.*" for n in ("math", "tkinter", "ctypes", *(n for n, _ in 
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 _WINDOWS_SHELLS, _WINDOWS_FLAGS = ("cmd", "powershell", "pwsh"), ("/c", "/k", "-c", "-command")
 _COMMAND_OPTIONS = ("command", "cmd", "args", "source")
-# One command of a shell script: a download, and a shell or interpreter that runs its input.
-_FETCH = re.compile(r"\s*(?:(?:sudo|env|-\S+|\w+=\S*)\s+)*(?:\S*/)?(?:curl|wget)\s")
-_RUN = re.compile(
-    r"\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+)?(?:\S*/)?"
-    r"(?:(?:ba|z|da|k)?sh(?:\s+-[abd-z]*s\s.*|(?:\s+-[abd-z]*)*)"
-    r"|(?:python[\d.]*|perl|ruby|node|php)(?:\s+-(?:\s.*)?|\s+-u)?)(?:\s*(?:&|\)|\d?>).*)?\s*"
+# The parts of a shell script. Quotes keep a word together; comments and redirections are dropped.
+_QUOTED = r"""(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|()<>])"""
+_TOKEN = re.compile(
+    rf"#[^\n]*|(?:\d*[<>]+|&>)[&|]?[ \t]*{_QUOTED}*"
+    rf"|(?P<end>\|[|&]?|&&?|[;()\n])|(?P<word>{_QUOTED}+)",
+    re.DOTALL,
 )
+_PREFIXES = "sudo env time nohup exec command if then else while do ! timeout nice".split()
+_INTERPRETER = re.compile(r"python[\d.]*|perl|ruby|node|php")
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])['\"]")
 _OUTSIDE = re.compile(r"[~/\\]|[A-Za-z]:[/\\]|(?:\.[/\\])?\.\.(?:[/\\]|$)")
 _BYTE = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
@@ -337,14 +337,50 @@ def _hidden_address(decoders: list[str], call: ast.Call) -> str:
 
 
 def _pipes_download(script: str) -> bool:
-    fetched = False
-    for part in script.replace("\\\n", " ").split("|"):
-        commands = re.split(r"&&|[;\n]", part.strip())
-        if fetched and _RUN.fullmatch(commands[0]):
-            return True
-        passed_on = fetched and len(commands) == 1 and commands[0] != ""  # as in `| tee x |`
-        fetched = passed_on or _FETCH.match(commands[-1] + " ") is not None
+    """Say whether a shell or interpreter is given a download as its program."""
+    outer: list[tuple[bool, bool, bool, list[str]]] = []  # the brackets around this command
+    # A download comes in; goes out of these brackets; went out of brackets inside; came in at `(`.
+    given = sent = inner = start = False
+    words: list[str] = []
+    for token in _TOKEN.finditer(script.replace("\\\n", "") + "\n"):
+        word, end = token["word"], token["end"]
+        if word in ("{", "}") and not words:
+            word, end = None, "(" if word == "{" else ")"
+        if word:
+            words.append(re.sub(r"\\(.)|['\"]", r"\1", word))
+        elif end == "(":
+            outer.append((start, sent, inner, words))
+            start, sent, inner, words = given, False, False, []
+        elif end and (words or inner or end != "\n"):  # a new line after a pipe changes nothing
+            command = _command(words)
+            if given and _runs_input(command):
+                return True
+            passed_on = inner or command[0] in ("curl", "wget") or (given and bool(words))
+            given, inner, words = passed_on if end in ("|", "|&") else start, False, []
+            sent = sent or (passed_on and end not in ("|", "|&"))
+            if end == ")" and outer:
+                given, inside = start, sent
+                start, sent, inner, words = outer.pop()
+                inner = inner or inside
     return False
+
+
+def _command(words: list[str]) -> list[str]:
+    """Drop what can stand before the name of a program, such as `sudo -u me A=1`."""
+    i = 0
+    while i < len(words) and (
+        words[i] in _PREFIXES or re.match(r"\w+=", words[i]) or (i and re.match(r"-|\d", words[i]))
+    ):
+        i += 2 if words[i] in ("-u", "-g") else 1
+    return [_program(words[i]), *words[i + 1 :]] if i < len(words) else [""]
+
+
+def _runs_input(command: list[str]) -> bool:
+    letters, i = _operand(command) if command[0] in _SHELLS else (set(), 1)
+    if command[0] not in _SHELLS and not _INTERPRETER.fullmatch(command[0]):
+        return False
+    first = [word for word in command[i:] if word != "-u"][:1]
+    return "s" in letters or ("c" not in letters and first in ([], ["-"], ["/dev/stdin"]))
 
 
 def _dotted(node: ast.expr) -> tuple[str, str]:
@@ -377,9 +413,8 @@ def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
     if kind == "compile":  # it needs three arguments, and re.compile takes two at most
         return first if len(call.args) + len(options) >= 3 else []
     shell = [*options.get("shell", []), *call.args[8:9]]  # the ninth argument of Popen
-    if kind != "start" and any(isinstance(s, ast.Constant) and s.value for s in shell):
-        return first
-    if kind in ("shell", "code"):
+    in_shell = any(isinstance(value, ast.Constant) and value.value for value in shell)
+    if kind in ("shell", "code") or (kind == "program" and in_shell):
         return first
     lists = [a.elts for a in (*call.args, *first) if isinstance(a, ast.List | ast.Tuple)]
     if kind == "start":  # os.spawnl(mode, "/bin/sh", "sh", "-c", X)
