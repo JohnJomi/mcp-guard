@@ -6,10 +6,13 @@ The source is parsed and never run. Only import aliases are looked up, so these 
 - tools without a decorator called `tool`, `sudo` or `env` before `sh -c`, and other languages;
 - in a shell script, a download that is run through $(...), <(...), a file or a quoted inner script,
   that leaves a loop or an `if` before the pipe, or a shell or wrapper that is not listed below;
-- addresses in constants of more than MAX_DECODED characters.
+- addresses in constants of more than MAX_DECODED characters;
+- one number turned into text by anything but bytes(), bytearray() or chr(), such as '%c' % int(x)
+  or int(x).to_bytes().
 Honest code can be flagged: a file's own `def eval` is taken for the built-in; Enum parameters and
-map(int, ...) count as text; most star imports remove the trust in int() and shlex.quote(); a here-
-document that only prints `curl x | sh` counts. A finding is a pattern, not proof of an attack.
+lists of int(...) count as text; most star imports remove the trust in int() and shlex.quote(); a
+heredoc that only prints `curl x | sh` counts, and so does a download piped into a syntax check
+such as `php -l`. A finding is a pattern, not proof of an attack.
 """
 
 import ast
@@ -290,7 +293,7 @@ class _File:
         return True
 
     def is_harmless(self, node: ast.AST, sink: _Sink, in_bytes: bool) -> bool:
-        """Say whether nothing inside is run as text: a comparison, a status code, one number
+        """Say whether what is inside is taken as safe: a comparison, a status code, one number
         outside bytes() and chr(), or shell quotes around a word or every item of a list. Quotes
         count only in a shell: in Python code, a quoted word is still a name.
         """
