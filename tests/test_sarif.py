@@ -132,6 +132,13 @@ def test_a_metadata_finding_is_in_the_snapshot_at_its_tool(tmp_path: Path) -> No
         assert "~/.netrc" in result["properties"]["evidence"]
 
 
+def test_a_long_tool_name_is_cut_in_the_location_only(tmp_path: Path) -> None:
+    folder = write_server(tmp_path / "s", [{"name": "n" * 5000, "description": ORDER}])
+    for result in run_of(load_target(folder))["results"]:
+        assert result["locations"][0]["logicalLocations"][0]["name"] == "n" * 200
+        assert result["properties"]["tool"] == "n" * 5000
+
+
 def test_text_about_the_whole_server_names_no_tool() -> None:
     [result] = run_of(Target({"tools": [], "instructions": ORDER}))["results"]
     assert place(result) == ("snapshot.json", None)
