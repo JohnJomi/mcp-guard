@@ -99,7 +99,15 @@ _TOKEN = re.compile(
 _PREFIX = re.compile(
     r"(?:sudo|env|time|nohup|exec|command|if|then|else|while|do|!|timeout|nice)$|\w+=|[-\d]"
 )
-_INTERPRETER = re.compile(r"python[\d.]*|perl|ruby|node|php")
+_INTERPRETER = re.compile(r"(python)[\d.]*|perl|ruby|node|php")
+# Options that give the program or only print something, and options that take the next word.
+_OPTIONS = {
+    "python": (r"-[^-WXcm]*[cm]|-[Vh?]|--(?:version|help)", r"-[^-]*[WX]|--check-hash-based-pycs"),
+    "perl": (r"-[^-IMmeE]*[eE]|-[vVh?]", r"-I"),
+    "ruby": (r"-[^-rICEKFTWe]*e|-[vh]|--(?:version|help)", r"-[rIC]"),
+    "node": (r"-[^-rC]*[ep]|-[vh]|--(?:eval|print|version|help)\b", r"-[rC]|--(?:require|import)"),
+    "php": (r"-[rfRBFESvihm]|--(?:run|file|version|help|info)\b", r"-[dcz]|--(?:define|php-ini)"),
+}
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])['\"]")
 _OUTSIDE = re.compile(r"[~/\\]|[A-Za-z]:[/\\]|(?:\.[/\\])?\.\.(?:[/\\]|$)")
 _BYTE = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
@@ -394,10 +402,15 @@ def _command(words: list[str]) -> list[str]:
 
 def _runs_input(command: list[str]) -> bool:
     letters, i = _operand(command) if command[0] in _SHELLS else (set(), 1)
-    if command[0] not in _SHELLS and not _INTERPRETER.fullmatch(command[0]):
-        return False
-    first = [word for word in command[i:] if word != "-u"][:1]
-    return "s" in letters or first in ([], ["-"], ["/dev/stdin"])
+    if command[0] not in _SHELLS:
+        if not (match := _INTERPRETER.fullmatch(command[0])):
+            return False
+        gives_program, takes_value = _OPTIONS[match[1] or match[0]]
+        while i < len(command) and command[i][:1] == "-" != command[i]:
+            if re.match(gives_program, command[i]):
+                return False
+            i += 2 if re.fullmatch(takes_value, command[i]) else 1
+    return "s" in letters or command[i : i + 1] in ([], ["-"], ["/dev/stdin"])
 
 
 def _dotted(node: ast.expr) -> tuple[str, str]:
@@ -459,5 +472,9 @@ def _operand(words: list[str]) -> tuple[set[str], int]:
     while i < len(words) and words[i][:1] in ("-", "+"):
         short = words[i][1:2] != "-"
         letters |= set(words[i][1:]) if short and words[i][0] == "-" else set()
-        i += 2 if (short and "o" in words[i]) or words[i] in ("--rcfile", "--init-file") else 1
+        i += (
+            2
+            if (short and re.search("[oO]", words[i])) or words[i] in ("--rcfile", "--init-file")
+            else 1
+        )
     return letters, i
