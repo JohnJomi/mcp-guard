@@ -58,6 +58,7 @@ _CALLS = {
     "quote": "shlex.quote,join pipes.quote",
     "number": "builtins.int,float,len",
     "map": "builtins.map",
+    "bytes": "builtins.bytes,bytearray,chr",
     "union": "typing.Optional,Union",
     "annotated": "typing.Annotated typing_extensions.Annotated",
     "fixed": "builtins.bool typing.Literal typing_extensions.Literal",
@@ -160,6 +161,7 @@ class _Place(NamedTuple):  # what is around a node
     scope: ChainMap[str, bool] = ChainMap()
     sink: _Sink | None = None  # the nearest call whose code or command this is part of
     in_call: bool = False
+    in_bytes: bool = False  # inside bytes(...) or chr(...), where numbers become text
 
 
 class _File:
@@ -224,10 +226,12 @@ class _File:
         children = ast.iter_child_nodes(node)
         sink = self.sinks.get(id(node))
         if sink and not (place.sink and sink[2] == "compile"):  # exec(compile(...)) runs it
-            place = place._replace(sink=sink)
+            place = place._replace(sink=sink, in_bytes=False)
         if isinstance(node, ast.Call):
             self.call(node, place)
-            place = place._replace(in_call=True)
+            functions = [node.func, *node.args[:1]] if place.sink else []  # map(chr, ...) as well
+            in_bytes = place.in_bytes or any("bytes" in self.known(f) for f in functions)
+            place = place._replace(in_call=True, in_bytes=in_bytes)
         elif isinstance(node, _Function):
             body = _Place(place.scope.new_child(self.parameters(node, "" in place.scope.maps[0])))
             return ((c, body if isinstance(c, ast.stmt) else place) for c in children)
@@ -246,7 +250,7 @@ class _File:
                 self.add("low", f"a call contains the address {text}", node.lineno)
             elif names_secret_file(node.value):
                 self.add("low", f"a call names the secret file {node.value}", node.lineno)
-        if place.sink and self.is_harmless(node, place.sink):
+        if place.sink and self.is_harmless(node, place.sink, place.in_bytes):
             place = place._replace(sink=None)
         return ((child, place) for child in children)
 
@@ -275,20 +279,29 @@ class _File:
                 return False
         return True
 
-    def is_harmless(self, node: ast.AST, sink: _Sink) -> bool:
-        """Say whether nothing inside can be run: it is quoted, a number, or only compared."""
+    def is_harmless(self, node: ast.AST, sink: _Sink, in_bytes: bool) -> bool:
+        """Say whether nothing inside is run as text.
+
+        That holds for a word or a list of items in shell quotes, if a shell runs it: in Python
+        code, a quoted word is still a name. It holds for one number that is not inside bytes()
+        or chr(), but not for a list of numbers. It holds for a comparison and a status code.
+        """
+        in_shell = sink[2] not in ("code", "compile")
         if isinstance(node, ast.GeneratorExp | ast.ListComp):
-            node = node.elt
-            if isinstance(node, ast.JoinedStr):
-                values = [v.value for v in node.values if isinstance(v, ast.FormattedValue)]
-                return all(isinstance(v, ast.Call) and self.is_harmless(v, sink) for v in values)
+            parts = [node.elt]
+            if isinstance(node.elt, ast.JoinedStr):
+                parts = [v.value for v in node.elt.values if isinstance(v, ast.FormattedValue)]
+            quoted = (isinstance(p, ast.Call) and self.trusted(p.func, "quote") for p in parts)
+            return in_shell and all(quoted)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call):
             return node.attr in ("status_code", "ok") and "download" in self.known(node.value.func)
         if not isinstance(node, ast.Call):
             return isinstance(node, ast.Compare)
-        func = node.args[0] if node.args and self.trusted(node.func, "map") else node.func
-        # Quoting is for shells: in Python code, a quoted word is still a name.
-        return self.trusted(func, "number", "" if sink[2] in ("code", "compile") else "quote")
+        if node.args and self.trusted(node.func, "map"):
+            return in_shell and self.trusted(node.args[0], "quote")
+        if self.trusted(node.func, "number"):
+            return not in_bytes
+        return in_shell and self.trusted(node.func, "quote")
 
     def call(self, node: ast.Call, place: _Place) -> None:
         line, run = node.lineno, place.sink if place.sink and place.sink[2] != "compile" else None

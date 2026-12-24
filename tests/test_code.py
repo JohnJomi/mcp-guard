@@ -321,7 +321,6 @@ def test_a_type_with_a_part_that_can_hold_text_is_flagged(kind: str) -> None:
         "'ls ' + ' '.join([shlex.quote(a) for a in text if a != text])",
         "'ls ' + ' '.join(f'-f {shlex.quote(a)}' for a in text)",
         "'ls ' + ' '.join(map(shlex.quote, text))",
-        "'kill ' + ' '.join(str(p) for p in map(int, text))",
     ],
 )
 def test_quoted_items_are_not_flagged(words: str) -> None:
@@ -335,6 +334,8 @@ def test_quoted_items_are_not_flagged(words: str) -> None:
         "' '.join(a + shlex.quote(a) for a in text)",
         "' '.join(f'{a} {shlex.quote(a)}' for a in text)",
         "' '.join(map(str, text))",
+        "' '.join(str(p) for p in map(int, text))",
+        "' '.join(f'{int(p)}' for p in text)",
         "' '.join(map(shlex.quote, [])) + text",
     ],
 )
@@ -417,6 +418,42 @@ def test_every_kind_of_parameter_reaches_the_functions_inside() -> None:
     for parameters in ("text, /", "*, text", "*text", "**text", "ctx, text='a'"):
         line = "def inner():\n        def last(other): os.system(text)"
         assert shown(tool(line, parameters), "medium"), parameters
+
+
+@pytest.mark.parametrize(
+    ("line", "source"),
+    [
+        ("exec(bytes(map(int, {}.split(','))))", "requests.get(u).text"),
+        ("exec(''.join(map(chr, map(int, {}.split(',')))))", "requests.get(u).text"),
+        ("exec(bytes([int(c) for c in {}.split(',')]))", "requests.get(u).text"),
+        ("exec(bytes(int(c, 16) for c in {}.split()))", "base64.b64decode(x)"),
+        ("os.system(bytes(map(int, {}.split())).decode())", "requests.get(u).text"),
+        ("exec(bytes([int({}), 10]))", "requests.get(u).text"),
+        ("exec(chr(int({})))", "requests.get(u).text"),
+        ("os.system(chr(int({})))", "requests.get(u).text"),
+        ("exec(bytearray([len({})]))", "requests.get(u).text"),
+        ("exec(''.join(map(chr, [int({})])))", "requests.get(u).text"),
+        ("compile(bytes([int({})]), 'x', 'exec')", ""),
+    ],
+)
+def test_numbers_that_become_text_are_not_harmless(line: str, source: str) -> None:
+    if source:
+        assert len(shown(LIBRARIES + line.format(source), "high")) == 1
+    assert len(shown(tool(line.format("text")), "medium")) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "exec(f'x = {int(text)}')",
+        "os.system(f'kill {int(text)}')",
+        "os.system(f'head -c {len(text)} log')",
+        "os.system(bytes([eval(f'{int(text)}')]))",
+        "print(bytes([int(text)]))",
+    ],
+)
+def test_one_number_is_harmless(line: str) -> None:
+    assert shown(tool(line), "medium") == []
 
 
 def test_a_parameter_that_is_only_compared_is_not_flagged() -> None:
