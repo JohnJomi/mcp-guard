@@ -96,6 +96,13 @@ def test_unreadable_snapshot_content_is_refused(tmp_path: Path, content: bytes) 
         load_target(path)
 
 
+def test_the_error_says_when_a_snapshot_is_too_large(tmp_path: Path) -> None:
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(b" " * (MAX_BYTES + 1))
+    with pytest.raises(TargetError, match="larger than"):
+        load_target(path)
+
+
 def test_a_bad_source_file_fails_the_whole_load(tmp_path: Path) -> None:
     (tmp_path / "good.py").write_text("x = 1")
     (tmp_path / "bad.py").write_bytes(b"\xff")

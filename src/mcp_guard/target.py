@@ -68,11 +68,16 @@ def _read(path: Path) -> str:
         raise TargetError(f"{path}: not UTF-8 text") from exc
 
 
-def _snapshot(path: Path) -> dict[str, Any]:
+def read_json(path: Path) -> Any:
+    text = _read(path)
     try:
-        data = json.loads(_read(path))
+        return json.loads(text)
     except (ValueError, RecursionError) as exc:  # ValueError also covers huge numbers
         raise TargetError(f"{path}: not valid JSON") from exc
+
+
+def _snapshot(path: Path) -> dict[str, Any]:
+    data = read_json(path)
     if not isinstance(data, dict):
         raise TargetError(f"{path}: a snapshot is a JSON object")
     if "tools" not in data:
