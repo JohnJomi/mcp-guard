@@ -17,6 +17,7 @@ import warnings
 import zlib
 from collections import ChainMap
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from typing import NamedTuple
 
 from mcp_guard.findings import Finding, Severity
@@ -24,6 +25,7 @@ from mcp_guard.target import Target
 
 NAME = "code"
 MAX_FINDINGS = 200  # over all files, with the closing note
+MAX_DECODED = 1000  # length of a constant that is looked at for an address
 MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 
 # What a decoder makes of a constant. Only codecs that hide text count, and none can grow it much.
@@ -35,11 +37,10 @@ _DECODERS: dict[str, Callable[..., str | bytes]] = {
     "builtins.bytes.fromhex": bytes.fromhex,
     "builtins.bytearray.fromhex": bytes.fromhex,
     "codecs.decode": lambda data, codec: codecs.decode(data, codec) if codec in _HIDING else "",
-    "zlib.decompress": lambda data: zlib.decompressobj().decompress(data, 1000),
+    "zlib.decompress": lambda data: zlib.decompressobj().decompress(data, MAX_DECODED),
     "marshal.loads": lambda data: "",  # not safe to load
 }
-_ENDS = ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")
-_VERBS = ("post", "put", "patch", "delete", "head", "options")
+_VERBS = "post put patch delete head options"
 # Library calls by what they do. The name is the one the library documents.
 _CALLS = {
     "shell": """os.system os.popen posix.system subprocess.getoutput subprocess.getstatusoutput
@@ -48,7 +49,11 @@ _CALLS = {
         subprocess.Popen""",
     "start": """asyncio.create_subprocess_exec asyncio.subprocess.create_subprocess_exec
         os.posix_spawn os.posix_spawnp os.startfile pty.spawn"""
-    + "".join(f" os.{verb}{end}" for verb in ("exec", "spawn") for end in _ENDS),
+    + "".join(
+        f" os.{verb}{end}"
+        for verb in ("exec", "spawn")
+        for end in "l le lp lpe v ve vp vpe".split()
+    ),
     "code": "builtins.exec builtins.eval",
     "compile": "builtins.compile",
     "quote": "shlex.quote pipes.quote",
@@ -62,7 +67,7 @@ _CALLS = {
         aiohttp.ClientSession aiohttp.request socket.socket socket.create_connection
         asyncio.open_connection smtplib.SMTP smtplib.SMTP_SSL ftplib.FTP ftplib.FTP_TLS
         websockets.connect websocket.create_connection paramiko.SSHClient"""
-    + "".join(f" {library}.{verb}" for library in ("requests", "httpx") for verb in _VERBS),
+    + "".join(f" {library}.{verb}" for library in ("requests", "httpx") for verb in _VERBS.split()),
 }
 _KIND = {name: kind for kind, names in _CALLS.items() for name in names.split()}
 # Decoders are kinds of their own, so that none is lost when a name has several meanings.
@@ -84,6 +89,13 @@ _RUN = re.compile(
     r"(?:(?:ba|z|da|k)?sh(?:\s+-[abd-z]*s\s.*|(?:\s+-[abd-z]*)*)"
     r"|(?:python[\d.]*|perl|ruby|node|php)(?:\s+-(?:\s.*)?|\s+-u)?)(?:\s*(?:&|\)|\d?>).*)?\s*"
 )
+_BYTE = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+_ADDRESS = re.compile(  # a web address, an email address, or an IP address of version 4 or 6
+    r"(?:https?|wss?|ftp)://[\w\[]\S*|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}"
+    rf"|(?:{_BYTE}\.){{3}}{_BYTE}(?::\d{{1,5}})?"
+    r"|(?=\S*[\da-f]::|::[\da-f]|(?:\w+:){7})[\da-f:]{3,39}",
+    re.IGNORECASE,
+)
 _NOTES = {
     **dict.fromkeys(("shell", "program", "start"), "runs a program"),
     **dict.fromkeys(("download", "network"), "uses the network"),
@@ -104,8 +116,8 @@ def check_code(target: Target) -> list[Finding] | None:
         except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
             reason = f"not fully checked: the file cannot be parsed ({type(exc).__name__})"
             found.add("medium", reason, _cut(file))
-            continue
-        _File(file, text, tree, found).read(tree)
+        else:
+            _File(file, text, tree, found).read(tree)
     return found.listed()
 
 
@@ -160,17 +172,14 @@ class _File:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import | ast.ImportFrom):
                 self.imports(node)
-            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                self.rebound.add(node.name)
-            elif isinstance(node, ast.arg):
-                self.rebound.add(node.arg)
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.arg):
+                self.rebound.add(node.arg if isinstance(node, ast.arg) else node.name)
             elif isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Store):
                 self.rebound.add(".".join(_dotted(node)))
 
     def imports(self, node: ast.Import | ast.ImportFrom) -> None:
         for item in node.names:
-            name = item.asname or item.name
-            meaning = item.name
+            name, meaning = item.asname or item.name, item.name
             if isinstance(node, ast.ImportFrom):
                 meaning = "." * node.level + f"{node.module}.{item.name}"
             elif not item.asname:
@@ -201,9 +210,8 @@ class _File:
         return bool(names) and self.rebound.isdisjoint([base, f"{base}.{suffix}", *names])
 
     def add(self, severity: Severity, message: str, line: int) -> None:
-        text = self.lines[line - 1] if 0 < line <= len(self.lines) else ""
-        # Cut before stripping: one line can be the whole file.
-        shown = _cut(text[: 2 * MAX_TEXT].strip())
+        text = self.lines[line - 1][: 2 * MAX_TEXT]  # one line can be the whole file
+        shown = _cut(text.strip())
         self.found.add(severity, message, f"{self.file}:{line}: {shown}")
 
     def read(self, tree: ast.Module) -> None:
@@ -214,20 +222,18 @@ class _File:
             todo.extend(reversed([*self.visit(node, place)]))
 
     def visit(self, node: ast.AST, place: _Place) -> Iterable[tuple[ast.AST, _Place]]:
+        children = ast.iter_child_nodes(node)
         sink = self.sinks.get(id(node))
         if sink and (sink[2] or not place.sink):  # exec(compile(...)) runs what is inside
             place = place._replace(sink=sink)
         beside = place._replace(sink=None)  # for parts that only choose or make a safe value
         if isinstance(node, ast.Call):
             self.call(node, place)
+            place = beside if self.trusted(node.func, "quote", "number") else place
             place = place._replace(in_call=True)
-            if self.trusted(node.func, "quote", "number"):
-                place = place._replace(sink=None)
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             body = _Place(place.scope.new_child(self.parameters(node)))
-            return (
-                (c, body if isinstance(c, ast.stmt) else place) for c in ast.iter_child_nodes(node)
-            )
+            return ((c, body if isinstance(c, ast.stmt) else place) for c in children)
         elif isinstance(node, ast.IfExp):
             return (node.test, beside), (node.body, place), (node.orelse, place)
         elif isinstance(node, ast.Subscript):
@@ -235,10 +241,12 @@ class _File:
         elif isinstance(node, ast.Compare):
             place = beside
         elif isinstance(node, ast.Name) and place.sink and place.scope.get(node.id):
-            name = node.id if len(node.id) <= 60 else node.id[:60] + "..."
-            message = f"the parameter `{name}` is used inside {place.sink[0]}"
+            message = f"the parameter `{node.id[:60]}` is used inside {place.sink[0]}"
             self.add("medium", message, place.sink[1])
-        return ((child, place) for child in ast.iter_child_nodes(node))
+        elif isinstance(node, ast.Constant) and place.in_call and isinstance(node.value, str):
+            if _ADDRESS.fullmatch(text := node.value[:MAX_DECODED]):
+                self.add("low", f"a call contains the address {text}", node.lineno)
+        return ((child, place) for child in children)
 
     def parameters(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, bool]:
         """Return them all: those of a plain function hide the names around it."""
@@ -261,6 +269,8 @@ class _File:
                 what = "downloads" if kind == "download" else "decodes"
                 self.add("high", f"{place.sink[0]} contains a call that {what} data: {name}", line)
             what = "Python code" if kind in ("code", "compile") else "a shell command"
+            if kind in _DECODERS and _ADDRESS.fullmatch(hidden := _decoded(kind, node)):
+                self.add("medium", f"a constant is decoded ({name}) to the address {hidden}", line)
             for command in _commands(kind, node):
                 if kind != "compile" or id(command) not in self.sinks:
                     self.sinks[id(command)] = f"{what} ({name})", line, kind != "compile"
@@ -273,6 +283,17 @@ def _text(node: ast.expr) -> str:
     parts = node.values if isinstance(node, ast.JoinedStr) else [node]
     values = [part.value if isinstance(part, ast.Constant) else "x" for part in parts]
     return "".join(value for value in values if isinstance(value, str))
+
+
+def _decoded(decoder: str, call: ast.Call) -> str:
+    """Return the text a decoder makes of a constant, or nothing if there is none."""
+    values = (arg.value for arg in call.args[:2] if isinstance(arg, ast.Constant))
+    data = [value for value in values if isinstance(value, str | bytes)]
+    with suppress(Exception):  # the decoders raise many kinds of errors on wrong input
+        if len(data[0]) <= MAX_DECODED:
+            plain = _DECODERS[decoder](*data)
+            return (plain if isinstance(plain, str) else plain.decode()).strip()
+    return ""
 
 
 def _pipes_download(script: str) -> bool:
@@ -303,19 +324,15 @@ def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
     if isinstance(spread := options.get(None), ast.Dict):  # **{"shell": True}
         pairs = zip(spread.keys, spread.values, strict=True)
         options |= {key.value: value for key, value in pairs if isinstance(key, ast.Constant)}
-    names = ("command", "cmd", "args", "source")
-    first = call.args[:1] or [options[name] for name in names if name in options]
+    named = [options[n] for n in ("command", "cmd", "args", "source") if n in options]
+    first = call.args[:1] or named
     if kind == "compile":  # it needs three arguments, and re.compile takes two at most
         return first if len(call.args) + len(options) >= 3 else []
     shell = options.get("shell")
     if kind in ("shell", "code") or (isinstance(shell, ast.Constant) and shell.value):
         return first
-    lists = [
-        a.elts
-        for a in (call.args if kind == "start" else first)
-        if isinstance(a, ast.List | ast.Tuple)
-    ]
-    return [x for items in (call.args if kind == "start" else [], *lists) for x in _script(items)]
+    lists = [a.elts for a in (*call.args, *first) if isinstance(a, ast.List | ast.Tuple)]
+    return [x for items in (call.args, *lists) for x in _script(items)]
 
 
 def _script(items: list[ast.expr]) -> list[ast.expr]:
