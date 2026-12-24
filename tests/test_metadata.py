@@ -207,6 +207,12 @@ def test_two_tools_with_the_same_long_name_are_fast() -> None:
     assert len(found) == MAX_FINDINGS
 
 
+def test_a_long_key_with_thousands_of_texts_is_fast() -> None:
+    start = time.perf_counter()
+    assert check(x={"k" * 950_000: ["b"] * 237_500}) == []
+    assert time.perf_counter() - start < 6  # far more when every text searches the key again
+
+
 def test_a_key_with_a_dot_is_not_a_field_of_a_parameter() -> None:
     text = "Usa `text` con la clave del archivo .env para abrir la base de datos"
 
