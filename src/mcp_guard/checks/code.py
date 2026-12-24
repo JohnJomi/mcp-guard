@@ -9,9 +9,13 @@ A finding says that a pattern is there, not that it is an attack. Low findings a
 """
 
 import ast
+import base64
+import binascii
+import codecs
 import re
 import warnings
-from collections.abc import Iterable, Iterator
+import zlib
+from collections.abc import Callable, Iterable, Iterator
 from typing import NamedTuple
 
 from mcp_guard.findings import Finding, Severity
@@ -21,6 +25,19 @@ NAME = "code"
 MAX_FINDINGS = 200  # over all files, with the closing note
 MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 
+# What a decoder makes of a constant. Only codecs that hide text count, and none can grow it much.
+_HIDING = ("rot13", "rot_13", "hex", "base64")
+_DECODERS: dict[str, Callable[..., str | bytes]] = {
+    **{f"base64.{name}": getattr(base64, name) for name in dir(base64) if "decode" in name},
+    "binascii.unhexlify": binascii.unhexlify,
+    "binascii.a2b_hex": binascii.a2b_hex,
+    "binascii.a2b_base64": binascii.a2b_base64,
+    "builtins.bytes.fromhex": bytes.fromhex,
+    "builtins.bytearray.fromhex": bytes.fromhex,
+    "codecs.decode": lambda data, codec: codecs.decode(data, codec) if codec in _HIDING else "",
+    "zlib.decompress": lambda data: zlib.decompressobj().decompress(data, 1000),
+    "marshal.loads": lambda data: "",  # not safe to load
+}
 _ENDS = ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")
 _VERBS = ("post", "put", "patch", "delete", "head", "options")
 # Library calls by what they do. The name is the one the library documents.
@@ -48,17 +65,13 @@ _CALLS = {
     + "".join(f" {library}.{verb}" for library in ("requests", "httpx") for verb in _VERBS),
 }
 _KIND = {name: kind for kind, names in _CALLS.items() for name in names.split()}
-_BUILTINS = {n[9:]: n for n in _KIND if n.startswith("builtins.")} | {"__builtins__": "builtins"}
-
-
-def _tails(name: str) -> Iterator[str]:
-    parts = name.split(".")
-    return (".".join(parts[i:]) for i in range(1, len(parts)))
-
-
-# What can follow a module or an alias of one, and what an import can usefully bind.
-_SUFFIXES = {"", *(tail for name in _KIND for tail in _tails(name))}
-_USEFUL = {name[: len(name) - len(tail) - 1] for name in _KIND for tail in _tails(name)} | {*_KIND}
+# Decoders are kinds of their own, so that none is lost when a name has several meanings.
+_KIND |= {name: name for name in _DECODERS}
+_BUILTINS = {n.split(".")[1]: ".".join(n.split(".")[:2]) for n in _KIND if n[:9] == "builtins."}
+_BUILTINS["__builtins__"] = "builtins"
+# What an import can usefully bind, and what can follow that.
+_SPLITS = [(n[:i], n[i + 1 :]) for n in _KIND for i, char in enumerate(n) if char == "."]
+_USEFUL, _SUFFIXES = {*_KIND, *(n for n, _ in _SPLITS)}, {"", *(n for _, n in _SPLITS)}
 # Names that make a parameter harmless. They count only if the file never binds them to more.
 _TRUSTED = {"quote", "number", "bool", "literal"}
 _TRUSTED_IMPORTS = {
@@ -68,12 +81,9 @@ _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pws
 _LIST = (ast.List, ast.Tuple)
 _SHELL_FLAG = re.compile(r"-[a-z]*c|-command|/[ck]")
 _NOTES = {
-    "shell": "runs a program",
-    "program": "runs a program",
-    "start": "runs a program",
+    **dict.fromkeys(("shell", "program", "start"), "runs a program"),
+    **dict.fromkeys(("download", "network"), "uses the network"),
     "code": "runs Python code",
-    "download": "uses the network",
-    "network": "uses the network",
 }
 
 
@@ -122,11 +132,8 @@ class _Found:
         return [*found[: MAX_FINDINGS - 1], note]
 
 
-class _Sink(NamedTuple):
-    """A call that runs the text it is given."""
-
-    label: str
-    line: int
+# A call that is given code or a command: what it is, its line, and whether it runs it at once.
+_Sink = tuple[str, int, bool]
 
 
 class _Scope(NamedTuple):
@@ -210,11 +217,12 @@ class _File:
             todo.extend(reversed([*self.visit(node, place)]))
 
     def visit(self, node: ast.AST, place: _Place) -> Iterable[tuple[ast.AST, _Place]]:
-        if id(node) in self.sinks:
-            place = place._replace(sink=self.sinks[id(node)])
+        sink = self.sinks.get(id(node))
+        if sink and (sink[2] or not place.sink):  # exec(compile(...)) runs what is inside
+            place = place._replace(sink=sink)
         beside = place._replace(sink=None)  # for parts that only choose or make a safe value
         if isinstance(node, ast.Call):
-            self.call(node)
+            self.call(node, place)
             place = place._replace(in_call=True)
             if self.trusted(node.func, "quote", "number"):
                 place = place._replace(sink=None)
@@ -231,8 +239,8 @@ class _File:
             place = beside
         elif isinstance(node, ast.Name) and place.sink and _is_open(node.id, place.scope):
             name = node.id if len(node.id) <= 60 else node.id[:60] + "..."
-            message = f"the parameter `{name}` is used inside {place.sink.label}"
-            self.add("medium", message, place.sink.line)
+            message = f"the parameter `{name}` is used inside {place.sink[0]}"
+            self.add("medium", message, place.sink[1])
         return ((child, place) for child in ast.iter_child_nodes(node))
 
     def scope(self, node: ast.FunctionDef | ast.AsyncFunctionDef, outer: _Scope | None) -> _Scope:
@@ -249,14 +257,19 @@ class _File:
             return self.trusted(kind.value, "literal")
         return kind is not None and self.trusted(kind, "number", "bool")
 
-    def call(self, node: ast.Call) -> None:
+    def call(self, node: ast.Call, place: _Place) -> None:
+        line = node.lineno
         for kind, name in self.known(node.func).items():
             name = name.removeprefix("builtins.")
             if kind in _NOTES:
-                self.add("low", f"{_NOTES[kind]} ({name})", node.lineno)
+                self.add("low", f"{_NOTES[kind]} ({name})", line)
+            if place.sink and place.sink[2] and (kind == "download" or kind in _DECODERS):
+                what = "downloads" if kind == "download" else "decodes"
+                self.add("high", f"{place.sink[0]} contains a call that {what} data: {name}", line)
             what = "Python code" if kind in ("code", "compile") else "a shell command"
             for command in _commands(kind, node):
-                self.sinks[id(command)] = _Sink(f"{what} ({name})", node.lineno)
+                if kind != "compile" or id(command) not in self.sinks:
+                    self.sinks[id(command)] = f"{what} ({name})", line, kind != "compile"
 
 
 def _dotted(node: ast.expr) -> tuple[str, str]:

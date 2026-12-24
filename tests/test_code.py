@@ -294,3 +294,59 @@ def test_a_command_inside_other_calls_is_found_once() -> None:
 )
 def test_the_rules_use_import_aliases(aliases: str) -> None:
     assert shown(f"{aliases}\n{tool('s(text)')}", "medium")
+
+
+# Decoded or downloaded data inside a shell command or Python code
+
+LIBRARIES = "import base64, codecs, httpx, marshal, os, requests, shlex, subprocess, zlib\n"
+LIBRARIES += "import urllib.request\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "exec(base64.b64decode(x))",
+        "exec(base64.urlsafe_b64decode(x).decode())",
+        "eval(base64.b85decode(x))",
+        "exec(bytes.fromhex(x))",
+        "exec(codecs.decode(x, 'rot13'))",
+        "exec(zlib.decompress(x))",
+        "exec(marshal.loads(x))",
+        "exec(compile(base64.b64decode(x), 'x', 'exec'))",
+        "os.system(base64.b64decode(x).decode())",
+        "subprocess.run(['sh', '-c', base64.b64decode(x)])",
+        "exec(requests.get(u).text)",
+        "exec(httpx.get(u).text)",
+        "exec(urllib.request.urlopen(u).read())",
+        "os.system(requests.get(u).text)",
+    ],
+)
+def test_decoded_or_downloaded_code_is_high(line: str) -> None:
+    assert len(shown(LIBRARIES + line, "high")) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "base64.b64decode(x)",
+        "image = Image.open(io.BytesIO(base64.b64decode(x)))",
+        "print(requests.get(u).text)",
+        "exec('x', {'data': base64.b64decode(x)})",
+        "compile(base64.b64decode(x), 'x', 'exec')",
+        "subprocess.run(['cat'], input=base64.b64decode(x))",
+        "subprocess.run('cat', shell=True, input=requests.get(u).content)",
+        "subprocess.run('cat', shell=True, env={'A': base64.b64decode(x)}, cwd=bytes.fromhex(x))",
+        "subprocess.run(['sh', '-c', 'cat', base64.b64decode(x)])",
+        "os.system('echo ' + shlex.quote(base64.b64decode(x).decode()))",
+        "os.system('up' if requests.get(u).ok else 'down')",
+        "model.eval(base64.b64decode(x))",
+    ],
+)
+def test_decoded_or_downloaded_data_elsewhere_is_not_high(line: str) -> None:
+    assert shown(LIBRARIES + line, "high") == shown(LIBRARIES + line, "medium") == []
+
+
+def test_no_meaning_of_a_name_can_hide_another() -> None:
+    names = ("asyncio import create_subprocess_shell", "builtins import compile", "math import sin")
+    imports = "".join(f"from {name} as s\n" for name in names)
+    assert shown(imports + LIBRARIES + "s(base64.b64decode(x), 1, 2)", "high")
