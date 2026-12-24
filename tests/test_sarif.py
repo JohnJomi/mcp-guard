@@ -364,3 +364,15 @@ def test_the_json_report_is_byte_for_byte_what_it_was(
 }
 """
     )
+
+
+@pytest.mark.parametrize("letter", ["n", "\U0001f3f4", "\ud800"])
+def test_a_hostile_snapshot_gives_a_valid_report_of_bounded_size(letter: str) -> None:
+    order = f"{letter * 300} {ORDER}"
+    parameters = {f"{letter * 300}{n}": {"description": order} for n in range(1000)}
+    tool = {"name": letter * 50_000, "inputSchema": {"properties": parameters}}
+    scan = report.run_checks(Target({"tools": [tool]}))
+    assert scan.flagged and len(scan.findings) == MAX_FINDINGS
+    checked(scan)
+    assert len(json.dumps(report.json_report(scan), indent=2)) < 3_000_000
+    assert len(json.dumps(sarif_log(scan), indent=2)) < 5_000_000

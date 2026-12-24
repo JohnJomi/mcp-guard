@@ -1,5 +1,6 @@
 """The metadata check: everything an AI model is shown before it uses a server."""
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 
 from mcp_guard.checks.characters import Hit, character_hits
@@ -8,7 +9,7 @@ from mcp_guard.checks.language import language_hits
 from mcp_guard.checks.normalise import decoded
 from mcp_guard.checks.private_paths import Carriers, can_carry, private_path_hits
 from mcp_guard.checks.walk import Kind, Place, Text, texts
-from mcp_guard.findings import Finding, cut
+from mcp_guard.findings import MAX_FINDINGS, Finding, cut
 from mcp_guard.target import Target
 
 NAME = "metadata"
@@ -30,11 +31,35 @@ def check_metadata(target: Target) -> Iterable[Finding] | None:
     own = {name: Own.of(tools, params) for name, params in parameters.items()}
     default = Own.of(tools)
     carriers = _carriers(found, places)
-    return [
-        _finding(text, hit, target.snapshot)
+    hits = [
+        (text, hit)
         for text in found
         for hit in _hits(text.text, text.kind, own.get(text.tool, default), carriers(text))
     ]
+    listed = [_finding(text, hit, target.snapshot) for text, hit in _most_important(hits)]
+    if left := len(hits) - len(listed):
+        note = f"{left} more findings are not listed"
+        listed.append(Finding(NAME, "low", None, note, "", target.snapshot))
+    return listed
+
+
+def _most_important(hits: list[tuple[Text, Hit]]) -> list[tuple[Text, Hit]]:
+    """Return all hits, or if there are too many, the most severe ones that leave room for a note.
+
+    A flood about one tool should not hide the others. So within a severity, the first hit of each
+    kind for a tool goes before repeats, and the tools take turns.
+    """
+    if len(hits) <= MAX_FINDINGS:
+        return hits
+    severities = ("high", "medium", "low")
+    seen: Counter[tuple[str | None, ...]] = Counter()
+    ranks = []
+    for number, (text, (severity, message, _)) in enumerate(hits):
+        kind, tool = (text.tool, severity, message), (text.tool, severity)
+        ranks.append((severities.index(severity), seen[kind] > 0, seen[tool], number))
+        seen.update((kind, tool))
+    chosen = sorted(ranks)[: MAX_FINDINGS - 1]
+    return [hits[number] for _, number in sorted((rank[0], rank[-1]) for rank in chosen)]
 
 
 def _holds_parameters(place: Place | None) -> bool:
