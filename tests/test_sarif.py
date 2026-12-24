@@ -8,7 +8,7 @@ from urllib.parse import unquote, unquote_to_bytes
 import pytest
 from jsonschema import Draft4Validator
 
-from mcp_guard import report
+from mcp_guard import cli, report
 from mcp_guard.checks import changes, code
 from mcp_guard.findings import Finding, Severity
 from mcp_guard.sarif import sarif_log
@@ -273,3 +273,82 @@ def test_levels_and_a_check_without_a_description(severity: Severity, level: str
     run = checked(report.Scan(Target(None), ["demo"], [finding]))
     assert run["results"][0]["level"] == level
     assert {"id": "demo"} in run["tool"]["driver"]["rules"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "code"),
+    [
+        ({"name": "a"}, cli.CLEAN),
+        ({"name": "a", "description": "\u0d2e\u0d32\u0d2f"}, cli.CLEAN),  # only a low note
+        ({"name": "a", "description": ORDER}, cli.FLAGGED),
+    ],
+)
+def test_the_command_prints_sarif_with_the_exit_code_of_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tool: dict[str, Any], code: int
+) -> None:
+    folder = str(write_server(tmp_path / "s", [tool]))
+    assert cli.main(["check", folder]) == code
+    default = capsys.readouterr().out
+    assert cli.main(["check", folder, "--format", "json"]) == code
+    assert capsys.readouterr().out == default
+    assert cli.main(["check", folder, "--format", "sarif"]) == code
+    text = capsys.readouterr().out
+    log = json.loads(text)
+    assert text.isascii() and text.endswith("}\n") and problems(log) == []
+    [run] = log["runs"]
+    findings = json.loads(default)["findings"]
+    assert [result["properties"] for result in run["results"]] == findings
+    assert run["properties"]["flagged"] == (code == cli.FLAGGED)
+
+
+def test_sarif_works_with_pins(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder, pins = write_server(tmp_path / "s", [{"name": "a"}]), tmp_path / "pins.json"
+    assert cli.main(["pin", str(folder)]) == cli.CLEAN
+    pins.write_text(capsys.readouterr().out)
+    argv = ["check", str(folder), "--format", "sarif", "--pins", str(pins)]
+    assert cli.main(argv) == cli.CLEAN
+    capsys.readouterr()
+    (folder / "snapshot.json").write_text(json.dumps({"tools": [{"name": "a", "title": "A"}]}))
+    assert cli.main(argv) == cli.FLAGGED
+    [result] = json.loads(capsys.readouterr().out)["runs"][0]["results"]
+    assert result["ruleId"] == "changes"
+
+
+def test_errors_give_no_sarif(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = write_server(tmp_path / "s", [])
+    for argv in ([str(tmp_path / "gone")], [str(folder), "--pins", str(folder / "snapshot.json")]):
+        assert cli.main(["check", *argv, "--format", "sarif"]) == cli.FAILED
+        streams = capsys.readouterr()
+        assert streams.out == "" and streams.err.startswith("mcp-guard: error: ")
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["check", str(folder), "--format", "xml"])
+    assert exit_info.value.code == cli.FAILED
+
+
+def test_the_json_report_is_byte_for_byte_what_it_was(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "s.py").write_text("eval('x')")
+    assert cli.main(["check", str(tmp_path)]) == cli.CLEAN
+    assert (
+        capsys.readouterr().out
+        == """{
+  "scanner": "mcp-guard",
+  "scanner_version": "0.0.0",
+  "checks_run": [
+    "code"
+  ],
+  "skipped": [],
+  "flagged": false,
+  "findings": [
+    {
+      "check": "code",
+      "severity": "low",
+      "tool": null,
+      "message": "runs Python code (eval)",
+      "evidence": "s.py:1: eval('x')"
+    }
+  ]
+}
+"""
+    )
