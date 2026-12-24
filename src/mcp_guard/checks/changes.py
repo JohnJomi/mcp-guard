@@ -11,7 +11,9 @@ Limits:
 - the first version is trusted as it is, and whoever can edit the pins file can hide a change;
 - only hashes are kept, so the old text cannot be shown, nor where in a long text the change is;
 - a second, identical copy of a pinned tool is not reported;
-- values are compared as Python reads them: the last of two equal keys, and numbers as floats.
+- a tool that is gone is only a low note, so a server that lost all its tools is not flagged;
+- values are compared as Python reads them: the last of two equal keys, and numbers with a fraction
+  or an exponent as floats.
 """
 
 import hashlib
