@@ -5,10 +5,11 @@ The source is parsed and never run. Only import aliases are looked up, so these 
   changed with setattr or globals(), leaked secrets, silent copies of data, extra mail recipients;
 - tools without a decorator called `tool`, `sudo` or `env` before `sh -c`, and other languages;
 - in a shell script, a download that is run through $(...), <(...), a file or a quoted inner script,
-  or that leaves a loop or an `if` before the pipe;
+  that leaves a loop or an `if` before the pipe, or a shell or wrapper that is not listed below;
 - addresses in constants of more than MAX_DECODED characters.
-A file's own `def eval` still counts as the built-in. A finding says that a pattern is there, not
-that it is an attack. Low findings are notes.
+Honest code can be flagged: a file's own `def eval` is taken for the built-in; Enum parameters and
+map(int, ...) count as text; most star imports remove the trust in int() and shlex.quote(); a here-
+document that only prints `curl x | sh` counts. A finding is a pattern, not proof of an attack.
 """
 
 import ast
