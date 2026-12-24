@@ -15,7 +15,8 @@ import codecs
 import re
 import warnings
 import zlib
-from collections.abc import Callable, Iterable, Iterator
+from collections import ChainMap
+from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 from mcp_guard.findings import Finding, Severity
@@ -29,8 +30,7 @@ MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 _HIDING = ("rot13", "rot_13", "hex", "base64")
 _DECODERS: dict[str, Callable[..., str | bytes]] = {
     **{f"base64.{name}": getattr(base64, name) for name in dir(base64) if "decode" in name},
-    "binascii.unhexlify": binascii.unhexlify,
-    "binascii.a2b_hex": binascii.a2b_hex,
+    **{f"binascii.{name}": getattr(binascii, name) for name in ("unhexlify", "a2b_hex")},
     "binascii.a2b_base64": binascii.a2b_base64,
     "builtins.bytes.fromhex": bytes.fromhex,
     "builtins.bytearray.fromhex": bytes.fromhex,
@@ -73,13 +73,17 @@ _BUILTINS["__builtins__"] = "builtins"
 _SPLITS = [(n[:i], n[i + 1 :]) for n in _KIND for i, char in enumerate(n) if char == "."]
 _USEFUL, _SUFFIXES = {*_KIND, *(n for n, _ in _SPLITS)}, {"", *(n for _, n in _SPLITS)}
 # Names that make a parameter harmless. They count only if the file never binds them to more.
-_TRUSTED = {"quote", "number", "bool", "literal"}
-_TRUSTED_IMPORTS = {
-    part for n, kind in _KIND.items() if kind in _TRUSTED for part in (n, n.rpartition(".")[0])
-}
+_TRUSTED = [n for n, kind in _KIND.items() if kind in ("quote", "number", "bool", "literal")]
+_TRUSTED_IMPORTS = {*_TRUSTED, *(name.rpartition(".")[0] for name in _TRUSTED)}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"}
-_LIST = (ast.List, ast.Tuple)
 _SHELL_FLAG = re.compile(r"-[a-z]*c|-command|/[ck]")
+# One command of a shell script: a download, and a shell or interpreter that runs its input.
+_FETCH = re.compile(r"\s*(?:(?:sudo|env|-\S+|\w+=\S*)\s+)*(?:\S*/)?(?:curl|wget)\s")
+_RUN = re.compile(
+    r"\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+)?(?:\S*/)?"
+    r"(?:(?:ba|z|da|k)?sh(?:\s+-[abd-z]*s\s.*|(?:\s+-[abd-z]*)*)"
+    r"|(?:python[\d.]*|perl|ruby|node|php)(?:\s+-(?:\s.*)?|\s+-u)?)(?:\s*(?:&|\)|\d?>).*)?\s*"
+)
 _NOTES = {
     **dict.fromkeys(("shell", "program", "start"), "runs a program"),
     **dict.fromkeys(("download", "network"), "uses the network"),
@@ -136,15 +140,11 @@ class _Found:
 _Sink = tuple[str, int, bool]
 
 
-class _Scope(NamedTuple):
-    names: dict[str, bool]  # parameter -> whether it is a tool parameter that can hold any text
-    outer: "_Scope | None"
-
-
 class _Place(NamedTuple):
     """What is around a node."""
 
-    scope: _Scope | None = None
+    # Parameter -> whether it belongs to a tool and can hold any text. Python allows 100 levels.
+    scope: ChainMap[str, bool] = ChainMap()
     sink: _Sink | None = None  # the nearest call whose code or command this is part of
     in_call: bool = False
 
@@ -169,23 +169,20 @@ class _File:
 
     def imports(self, node: ast.Import | ast.ImportFrom) -> None:
         for item in node.names:
-            if isinstance(node, ast.Import):
-                name = item.asname or item.name.partition(".")[0]
-                meaning = item.name if item.asname else name
-            else:
-                name = item.asname or item.name
+            name = item.asname or item.name
+            meaning = item.name
+            if isinstance(node, ast.ImportFrom):
                 meaning = "." * node.level + f"{node.module}.{item.name}"
+            elif not item.asname:
+                name = meaning = item.name.partition(".")[0]
             if meaning not in _TRUSTED_IMPORTS:
                 self.rebound.add(name)
-            if name == "*":
-                if meaning not in self.names:  # each module once
-                    self.names[meaning] = set()
-                    for known in _USEFUL:
-                        if known.startswith(meaning[:-1]):
-                            bound = known[len(meaning) - 1 :].partition(".")[0]
-                            self.names.setdefault(bound, set()).add(meaning[:-1] + bound)
-            elif meaning in _USEFUL:
+            if meaning in _USEFUL:
                 self.names.setdefault(name, set()).add(meaning)
+            for module, inner in _SPLITS if name == "*" else ():
+                if meaning == f"{module}.*":
+                    bound = inner.partition(".")[0]
+                    self.names.setdefault(bound, set()).add(f"{module}.{bound}")
 
     def known(self, func: ast.expr) -> dict[str, str]:
         """Return the library calls this can be: kind -> name."""
@@ -227,7 +224,7 @@ class _File:
             if self.trusted(node.func, "quote", "number"):
                 place = place._replace(sink=None)
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            body = _Place(self.scope(node, place.scope))
+            body = _Place(place.scope.new_child(self.parameters(node)))
             return (
                 (c, body if isinstance(c, ast.stmt) else place) for c in ast.iter_child_nodes(node)
             )
@@ -237,25 +234,22 @@ class _File:
             return (node.value, place), (node.slice, beside)
         elif isinstance(node, ast.Compare):
             place = beside
-        elif isinstance(node, ast.Name) and place.sink and _is_open(node.id, place.scope):
+        elif isinstance(node, ast.Name) and place.sink and place.scope.get(node.id):
             name = node.id if len(node.id) <= 60 else node.id[:60] + "..."
             message = f"the parameter `{name}` is used inside {place.sink[0]}"
             self.add("medium", message, place.sink[1])
         return ((child, place) for child in ast.iter_child_nodes(node))
 
-    def scope(self, node: ast.FunctionDef | ast.AsyncFunctionDef, outer: _Scope | None) -> _Scope:
-        """Return the parameters. Those of a plain function hide the names around it."""
+    def parameters(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, bool]:
+        """Return them all: those of a plain function hide the names around it."""
         makers = (d.func if isinstance(d, ast.Call) else d for d in node.decorator_list)
         tool = any(".".join(_dotted(maker)).strip(".").split(".")[-1] == "tool" for maker in makers)
-        a = node.args
-        every = [*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))]
-        return _Scope({p.arg: tool and not self.is_fixed(p.annotation) for p in every}, outer)
-
-    def is_fixed(self, kind: ast.expr | None) -> bool:
-        """Say whether an annotation leaves no room for free text."""
-        if isinstance(kind, ast.Subscript):
-            return self.trusted(kind.value, "literal")
-        return kind is not None and self.trusted(kind, "number", "bool")
+        a, found = node.args, {}
+        for p in (*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))):
+            kind = p.annotation.value if isinstance(p.annotation, ast.Subscript) else p.annotation
+            fixed = kind is not None and self.trusted(kind, "number", "bool", "literal")
+            found[p.arg] = tool and not fixed
+        return found
 
     def call(self, node: ast.Call, place: _Place) -> None:
         line = node.lineno
@@ -270,6 +264,26 @@ class _File:
             for command in _commands(kind, node):
                 if kind != "compile" or id(command) not in self.sinks:
                     self.sinks[id(command)] = f"{what} ({name})", line, kind != "compile"
+                if what == "a shell command" and _pipes_download(_text(command)):
+                    self.add("high", f"{what} pipes a download into an interpreter ({name})", line)
+
+
+def _text(node: ast.expr) -> str:
+    """Return a text constant, with an x for each value inside an f-string."""
+    parts = node.values if isinstance(node, ast.JoinedStr) else [node]
+    values = [part.value if isinstance(part, ast.Constant) else "x" for part in parts]
+    return "".join(value for value in values if isinstance(value, str))
+
+
+def _pipes_download(script: str) -> bool:
+    fetched = False
+    for part in script.replace("\\\n", " ").split("|"):
+        commands = re.split(r"&&|[;\n]", part.strip())
+        if fetched and _RUN.fullmatch(commands[0]):
+            return True
+        passed_on = fetched and len(commands) == 1 and commands[0] != ""  # as in `| tee x |`
+        fetched = passed_on or _FETCH.match(commands[-1] + " ") is not None
+    return False
 
 
 def _dotted(node: ast.expr) -> tuple[str, str]:
@@ -281,27 +295,14 @@ def _dotted(node: ast.expr) -> tuple[str, str]:
     return node.id if isinstance(node, ast.Name) else "", ".".join(reversed(parts))
 
 
-def _is_open(name: str, scope: _Scope | None) -> bool:
-    while scope and name not in scope.names:  # Python allows 100 levels at most
-        scope = scope.outer
-    return scope is not None and scope.names[name]
-
-
-def _options(call: ast.Call) -> Iterator[tuple[object, ast.expr]]:
-    for option in call.keywords:
-        if option.arg is not None:
-            yield option.arg, option.value
-        elif isinstance(option.value, ast.Dict):  # **{"shell": True}
-            for key, value in zip(option.value.keys, option.value.values, strict=True):
-                if isinstance(key, ast.Constant):
-                    yield key.value, value
-
-
 def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
     """Return the arguments that are run as code or by a shell."""
     if kind not in ("shell", "program", "start", "code", "compile"):
         return []
-    options = dict(_options(call))
+    options: dict[object, ast.expr] = {option.arg: option.value for option in call.keywords}
+    if isinstance(spread := options.get(None), ast.Dict):  # **{"shell": True}
+        pairs = zip(spread.keys, spread.values, strict=True)
+        options |= {key.value: value for key, value in pairs if isinstance(key, ast.Constant)}
     names = ("command", "cmd", "args", "source")
     first = call.args[:1] or [options[name] for name in names if name in options]
     if kind == "compile":  # it needs three arguments, and re.compile takes two at most
@@ -309,7 +310,11 @@ def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
     shell = options.get("shell")
     if kind in ("shell", "code") or (isinstance(shell, ast.Constant) and shell.value):
         return first
-    lists = [a.elts for a in (call.args if kind == "start" else first) if isinstance(a, _LIST)]
+    lists = [
+        a.elts
+        for a in (call.args if kind == "start" else first)
+        if isinstance(a, ast.List | ast.Tuple)
+    ]
     return [x for items in (call.args if kind == "start" else [], *lists) for x in _script(items)]
 
 
