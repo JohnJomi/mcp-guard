@@ -54,11 +54,14 @@ def _fold_word(match: re.Match[str]) -> str:
     return word.translate(_FOLD)
 
 
+def unmasked(text: str) -> str:
+    """Return text with invisible characters, look-alikes and wide letters undone."""
+    return WORD.sub(_fold_word, unicodedata.normalize("NFKC", visible(text)))
+
+
 def plain(text: str) -> str:
-    """Return text with invisible characters, look-alikes, wide letters and accents undone."""
-    text = unicodedata.normalize("NFKC", visible(text))
-    text = WORD.sub(_fold_word, text)
-    return _ACCENTS.sub("", unicodedata.normalize("NFD", text))
+    """Return unmasked text without accents, for rules that read English."""
+    return _ACCENTS.sub("", unicodedata.normalize("NFD", unmasked(text)))
 
 
 def words(text: str) -> str:

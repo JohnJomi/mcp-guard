@@ -1,10 +1,12 @@
 """The metadata check: everything an AI model is shown before it uses a server."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from mcp_guard.checks.characters import Hit, character_hits
 from mcp_guard.checks.instructions import Own, instruction_hits, known_tools
+from mcp_guard.checks.language import language_hits
 from mcp_guard.checks.normalise import decoded
+from mcp_guard.checks.private_paths import Carriers, can_carry, private_path_hits
 from mcp_guard.checks.walk import Kind, Text, texts
 from mcp_guard.findings import Finding
 from mcp_guard.target import Target
@@ -20,16 +22,50 @@ def check_metadata(target: Target) -> Iterable[Finding] | None:
     found = list(texts(target.metadata))
     tools = known_tools({t.tool for t in found if t.tool is not None})
     parameters: dict[str | None, set[str]] = {}
+    places: dict[str, str] = {}
     for t in found:
         if t.kind == "name" and t.place.endswith(f"properties.{t.text}"):
             parameters.setdefault(t.tool, set()).add(t.text)
+            places[t.place] = t.text
     own = {name: Own.of(tools, params) for name, params in parameters.items()}
     default = Own.of(tools)
+    carriers = _carriers(found, places)
     return [
         _finding(text, hit)
         for text in found
-        for hit in _hits(text.text, text.kind, own.get(text.tool, default))
+        for hit in _hits(text.text, text.kind, own.get(text.tool, default), carriers(text))
     ]
+
+
+def _carriers(found: list[Text], places: dict[str, str]) -> Callable[[Text], Carriers]:
+    """Return a lookup of the parameters that could carry a file's contents, for each text."""
+    types: dict[str, set[str]] = {}
+    fixed: set[str] = set()
+    for t in found:
+        parent, _, field = t.place.rpartition(".")
+        if parent in places and t.kind != "name":
+            if field.startswith("type"):
+                types.setdefault(parent, set()).add(t.text)
+            elif field == "const" or field.startswith("enum["):
+                fixed.add(parent)
+    able = {
+        place
+        for place, name in places.items()
+        if can_carry(name, types.get(place, ()), place in fixed)
+    }
+    by_tool: dict[str | None, set[str]] = {}
+    for t in found:
+        if t.place in able:
+            by_tool.setdefault(t.tool, set()).add(places[t.place])
+    names = {tool: frozenset(group) for tool, group in by_tool.items()}
+    # Text about the whole server may give orders for any of its tools.
+    names[None] = frozenset().union(*names.values())
+
+    def of(t: Text) -> Carriers:
+        inside = t.kind == "text" and t.place.rpartition(".")[0] in able
+        return Carriers(names.get(t.tool, frozenset()), t.tool, inside)
+
+    return of
 
 
 def _finding(text: Text, hit: Hit) -> Finding:
@@ -37,13 +73,16 @@ def _finding(text: Text, hit: Hit) -> Finding:
     return Finding(NAME, severity, text.tool, f"{text.place}: {message}", evidence)
 
 
-def _hits(text: str, kind: Kind, own: Own, layer: int = 0) -> Iterator[Hit]:
+def _hits(text: str, kind: Kind, own: Own, carriers: Carriers, layer: int = 0) -> Iterator[Hit]:
     yield from character_hits(text)
     yield from instruction_hits(text, kind, own)
+    if kind != "name":  # a name is a label, not a sentence
+        yield from private_path_hits(text, carriers)
+        yield from language_hits(text)
     if layer < MAX_LAYERS:
         for inner in decoded(text):
             # Harmless base64 is common, so only what is inside it counts.
             inside: Kind = "text" if kind == "text" else "value"
-            for severity, message, evidence in _hits(inner, inside, own, layer + 1):
+            for severity, message, evidence in _hits(inner, inside, own, carriers, layer + 1):
                 if severity != "low":
                     yield "high", f"hidden in base64: {message}", evidence
