@@ -40,10 +40,14 @@ ROOT = "%SRCROOT%"  # stands for the scanned folder, whose real path is private
 
 def sarif_log(scan: Scan) -> dict[str, Any]:
     folder, skipped = scan.target.source_folder, scan.target.skipped
-    invocation: dict[str, Any] = {"executionSuccessful": True}
+    notes = []
     if skipped:
         text = f"Folders that were not read: {len(skipped)}. The properties of this run list them."
-        invocation["toolExecutionNotifications"] = [{"level": "warning", "message": {"text": text}}]
+        notes.append({"level": "warning", "message": {"text": text}})
+    if not_run := [name for name in RULES if name not in scan.checks_run]:
+        text = f"Checks that did not run: {', '.join(not_run)}."
+        notes.append({"level": "note", "message": {"text": text}})
+    invocation = {"executionSuccessful": True, "toolExecutionNotifications": notes}
     ids = dict.fromkeys([*RULES, *(finding.check for finding in scan.findings)])
     rules = [
         {"id": name, "shortDescription": {"text": RULES[name]}} if name in RULES else {"id": name}

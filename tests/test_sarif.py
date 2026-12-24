@@ -115,7 +115,10 @@ def test_a_clean_server_has_a_run_without_results(tmp_path: Path) -> None:
         "skipped": [],
         "flagged": False,
     }
-    assert run["invocations"] == [{"executionSuccessful": True}]
+    note = {"level": "note", "message": {"text": "Checks that did not run: changes."}}
+    assert run["invocations"] == [
+        {"executionSuccessful": True, "toolExecutionNotifications": [note]}
+    ]
     driver = run["tool"]["driver"]
     assert (driver["name"], driver["version"]) == ("mcp-guard", "0.0.0")
     assert "informationUri" not in driver
@@ -193,8 +196,9 @@ def test_skipped_folders_and_checks_that_ran_are_visible(tmp_path: Path) -> None
     (folder / "source" / ".venv").mkdir()
     run = run_of(load_target(folder))
     assert run["properties"]["skipped"] == ["source/.venv"]
-    [note] = run["invocations"][0]["toolExecutionNotifications"]
-    assert note["level"] == "warning" and "not read: 1" in note["message"]["text"]
+    skipped, not_run = run["invocations"][0]["toolExecutionNotifications"]
+    assert skipped["level"] == "warning" and "not read: 1" in skipped["message"]["text"]
+    assert not_run == {"level": "note", "message": {"text": "Checks that did not run: changes."}}
     assert run_of(Target(None, {"s.py": ""}))["properties"]["checks_run"] == ["code"]
 
 
