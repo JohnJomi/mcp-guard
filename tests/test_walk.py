@@ -4,7 +4,7 @@ from mcp_guard.checks.walk import texts
 
 
 def found(metadata: dict[str, Any]) -> dict[tuple[str, str], tuple[str | None, str]]:
-    return {(t.place, t.text): (t.tool, t.kind) for t in texts(metadata)}
+    return {(str(t.place), t.text): (t.tool, t.kind) for t in texts(metadata)}
 
 
 def test_every_place_an_instruction_can_sit_is_listed() -> None:
@@ -63,3 +63,9 @@ def test_very_deep_nesting_is_walked_to_the_end() -> None:
     for _ in range(5000):
         deep = [deep]
     assert [t.text for t in texts({"tools": [], "x": deep})] == ["bottom"]
+
+
+def test_the_field_of_a_text_is_its_place_without_list_indexes() -> None:
+    [_, _, direct, listed] = texts({"tools": [], "x": {"a": "one", "b": [["two"]]}})
+    assert direct.place is direct.field and str(direct.field) == "x.a"
+    assert (str(listed.place), str(listed.field)) == ("x.b[0][0]", "x.b")

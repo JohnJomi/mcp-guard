@@ -7,7 +7,7 @@ from mcp_guard.checks.instructions import Own, instruction_hits, known_tools
 from mcp_guard.checks.language import language_hits
 from mcp_guard.checks.normalise import decoded
 from mcp_guard.checks.private_paths import Carriers, can_carry, private_path_hits
-from mcp_guard.checks.walk import Kind, Text, texts
+from mcp_guard.checks.walk import Kind, Place, Text, texts
 from mcp_guard.findings import Finding
 from mcp_guard.target import Target
 
@@ -22,9 +22,9 @@ def check_metadata(target: Target) -> Iterable[Finding] | None:
     found = list(texts(target.metadata))
     tools = known_tools({t.tool for t in found if t.tool is not None})
     parameters: dict[str | None, set[str]] = {}
-    places: dict[str, str] = {}
+    places: dict[Place, str] = {}
     for t in found:
-        if t.kind == "name" and t.place.endswith(f"properties.{t.text}"):
+        if t.kind == "name" and t.place.step == t.text and _holds_parameters(t.place.parent):
             parameters.setdefault(t.tool, set()).add(t.text)
             places[t.place] = t.text
     own = {name: Own.of(tools, params) for name, params in parameters.items()}
@@ -37,16 +37,20 @@ def check_metadata(target: Target) -> Iterable[Finding] | None:
     ]
 
 
-def _carriers(found: list[Text], places: dict[str, str]) -> Callable[[Text], Carriers]:
+def _holds_parameters(place: Place | None) -> bool:
+    return place is not None and str(place.step).endswith("properties")
+
+
+def _carriers(found: list[Text], places: dict[Place, str]) -> Callable[[Text], Carriers]:
     """Return a lookup of the parameters that could carry a file's contents, for each text."""
-    types: dict[str, set[str]] = {}
-    fixed: set[str] = set()
+    types: dict[Place, set[str]] = {}
+    fixed: set[Place] = set()
     for t in found:
-        parent, _, field = t.place.rpartition(".")
+        parent, field, in_list = t.field.parent, str(t.field.step), t.place is not t.field
         if parent in places and t.kind != "name":
             if field.startswith("type"):
                 types.setdefault(parent, set()).add(t.text)
-            elif field == "const" or field.startswith("enum["):
+            elif field == ("enum" if in_list else "const"):
                 fixed.add(parent)
     able = {
         place
@@ -62,7 +66,7 @@ def _carriers(found: list[Text], places: dict[str, str]) -> Callable[[Text], Car
     names[None] = frozenset().union(*names.values())
 
     def of(t: Text) -> Carriers:
-        inside = t.kind == "text" and t.place.rpartition(".")[0] in able
+        inside = t.kind == "text" and t.field.parent in able
         return Carriers(names.get(t.tool, frozenset()), t.tool, inside)
 
     return of
