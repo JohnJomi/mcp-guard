@@ -490,6 +490,8 @@ def test_self_counts_where_it_is_an_ordinary_name() -> None:
     assert shown(tool("os.system(self)", "self"), "medium")
     assert shown(in_class("text, self", "os.system(self)"), "medium")
     assert shown(in_class("text", "os.system(text)"), "medium")
+    assert shown(in_class("self", "os.system(self)", "@staticmethod"), "medium")
+    assert shown(in_class("cls", "os.system(cls)", "@staticmethod"), "medium")
     inner = "class A: pass\n    @tool\n    def inner(self): os.system(self)"
     assert shown(tool(inner), "medium")
 

@@ -265,7 +265,8 @@ class _File:
     def parameters(self, node: _Function, method: bool) -> dict[str, bool]:
         """Return them all: those of a plain function hide the names around it."""
         makers = (d.func if isinstance(d, ast.Call) else d for d in node.decorator_list)
-        tool = any(".".join(_dotted(maker)).strip(".").split(".")[-1] == "tool" for maker in makers)
+        last = {".".join(_dotted(maker)).strip(".").split(".")[-1] for maker in makers}
+        tool, method = "tool" in last, method and "staticmethod" not in last
         a, found = node.args, dict[str, bool]()
         for p in (*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))):
             is_self = method and not found and p.arg in ("self", "cls")
@@ -288,11 +289,9 @@ class _File:
         return True
 
     def is_harmless(self, node: ast.AST, sink: _Sink, in_bytes: bool) -> bool:
-        """Say whether nothing inside is run as text.
-
-        That holds for a word or a list of items in shell quotes, if a shell runs it: in Python
-        code, a quoted word is still a name. It holds for one number that is not inside bytes()
-        or chr(), but not for a list of numbers. It holds for a comparison and a status code.
+        """Say whether nothing inside is run as text: a comparison, a status code, one number
+        outside bytes() and chr(), or shell quotes around a word or every item of a list. Quotes
+        count only in a shell: in Python code, a quoted word is still a name.
         """
         in_shell = sink[2] not in ("code", "compile")
         if isinstance(node, ast.GeneratorExp | ast.ListComp):
