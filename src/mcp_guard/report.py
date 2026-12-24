@@ -5,13 +5,16 @@ from dataclasses import asdict
 from importlib.metadata import version
 from typing import Any
 
-from mcp_guard.checks.metadata import NAME, check_metadata
+from mcp_guard.checks import code, metadata
 from mcp_guard.findings import Finding
 from mcp_guard.target import Target
 
 # A check returns None when the target has nothing for it to look at.
 Check = Callable[[Target], Iterable[Finding] | None]
-CHECKS: dict[str, Check] = {NAME: check_metadata}
+CHECKS: dict[str, Check] = {
+    metadata.NAME: metadata.check_metadata,
+    code.NAME: code.check_code,
+}
 FLAGGING = {"medium", "high"}  # low findings are notes, such as honest text in another script
 
 

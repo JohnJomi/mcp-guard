@@ -50,7 +50,7 @@ def test_low_findings_are_reported_but_do_not_flag() -> None:
 
 def test_a_check_with_nothing_to_look_at_is_not_listed_as_run() -> None:
     assert build_report(TARGET, {"a": lambda target: None, "b": nothing})["checks_run"] == ["b"]
-    assert build_report(Target(None, {"s.py": "x"}))["checks_run"] == []
+    assert build_report(Target(None, {"s.py": "x"}))["checks_run"] == ["code"]
     assert build_report(TARGET)["checks_run"] == ["metadata"]
 
 
