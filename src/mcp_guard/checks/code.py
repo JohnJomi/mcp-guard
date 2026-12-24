@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from typing import NamedTuple
 
+from mcp_guard.checks.private_paths import names_secret_file
 from mcp_guard.findings import Finding, Severity
 from mcp_guard.target import Target
 
@@ -55,6 +56,7 @@ _CALLS = {
         for end in "l le lp lpe v ve vp vpe".split()
     ),
     "code": "builtins.exec builtins.eval",
+    "file": "builtins.open io.open os.open pathlib.Path os.path.expanduser os.listdir",
     "compile": "builtins.compile",
     "quote": "shlex.quote pipes.quote",
     "number": "builtins.int builtins.float",
@@ -89,6 +91,7 @@ _RUN = re.compile(
     r"(?:(?:ba|z|da|k)?sh(?:\s+-[abd-z]*s\s.*|(?:\s+-[abd-z]*)*)"
     r"|(?:python[\d.]*|perl|ruby|node|php)(?:\s+-(?:\s.*)?|\s+-u)?)(?:\s*(?:&|\)|\d?>).*)?\s*"
 )
+_OUTSIDE = re.compile(r"[~/\\]|[A-Za-z]:[/\\]|(?:\.[/\\])?\.\.(?:[/\\]|$)")
 _BYTE = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
 _ADDRESS = re.compile(  # a web address, an email address, or an IP address of version 4 or 6
     r"(?:https?|wss?|ftp)://[\w\[]\S*|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}"
@@ -152,9 +155,7 @@ class _Found:
 _Sink = tuple[str, int, bool]
 
 
-class _Place(NamedTuple):
-    """What is around a node."""
-
+class _Place(NamedTuple):  # what is around a node
     # Parameter -> whether it belongs to a tool and can hold any text. Python allows 100 levels.
     scope: ChainMap[str, bool] = ChainMap()
     sink: _Sink | None = None  # the nearest call whose code or command this is part of
@@ -246,6 +247,8 @@ class _File:
         elif isinstance(node, ast.Constant) and place.in_call and isinstance(node.value, str):
             if _ADDRESS.fullmatch(text := node.value[:MAX_DECODED]):
                 self.add("low", f"a call contains the address {text}", node.lineno)
+            elif names_secret_file(node.value):
+                self.add("low", f"a call names the secret file {node.value}", node.lineno)
         return ((child, place) for child in children)
 
     def parameters(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, bool]:
@@ -255,8 +258,7 @@ class _File:
         a, found = node.args, {}
         for p in (*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))):
             kind = p.annotation.value if isinstance(p.annotation, ast.Subscript) else p.annotation
-            fixed = kind is not None and self.trusted(kind, "number", "bool", "literal")
-            found[p.arg] = tool and not fixed
+            found[p.arg] = tool and not (kind and self.trusted(kind, "number", "bool", "literal"))
         return found
 
     def call(self, node: ast.Call, place: _Place) -> None:
@@ -266,11 +268,14 @@ class _File:
             if kind in _NOTES:
                 self.add("low", f"{_NOTES[kind]} ({name})", line)
             if place.sink and place.sink[2] and (kind == "download" or kind in _DECODERS):
-                what = "downloads" if kind == "download" else "decodes"
-                self.add("high", f"{place.sink[0]} contains a call that {what} data: {name}", line)
+                self.add(
+                    "high", f"{place.sink[0]} contains a download or decode call: {name}", line
+                )
             what = "Python code" if kind in ("code", "compile") else "a shell command"
             if kind in _DECODERS and _ADDRESS.fullmatch(hidden := _decoded(kind, node)):
                 self.add("medium", f"a constant is decoded ({name}) to the address {hidden}", line)
+            if kind == "file" and node.args and _OUTSIDE.match(_text(node.args[0])):
+                self.add("low", f"names a path outside the server's folder ({name})", line)
             for command in _commands(kind, node):
                 if kind != "compile" or id(command) not in self.sinks:
                     self.sinks[id(command)] = f"{what} ({name})", line, kind != "compile"

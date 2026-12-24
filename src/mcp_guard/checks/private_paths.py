@@ -55,6 +55,7 @@ _HOLDS_A_PATH = frozenset(
 )
 _NO_TEXT = frozenset({"boolean", "integer", "number", "null"})
 
+_LONGEST_PATH = 1000  # characters
 _NEAR = 200  # characters: some writing has no full stops, and one sentence is then a whole page
 _CLAUSE = re.compile(r"[:;]\s")
 _NAME = re.compile(f"[0-9_{LATIN}-]+")
@@ -73,6 +74,11 @@ _PARAMETER_FIRST = (
     "read: mostly honest use, but it may be an order to copy the file or a warning not to"
 )
 _NAMED_AFTER_FILE = "names a secret file and a parameter, but the tool is named after the file"
+
+
+def names_secret_file(text: str) -> bool:
+    """Say whether a text is only the name or path of a file that holds secrets."""
+    return len(text) <= _LONGEST_PATH and len(text.split()) == 1 and bool(_SECRET.search(text))
 
 
 def can_carry(name: str, types: Collection[str], fixed: bool) -> bool:

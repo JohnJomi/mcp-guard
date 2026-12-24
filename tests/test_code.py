@@ -505,3 +505,54 @@ def test_other_texts_are_not_addresses(call: str) -> None:
 def test_odd_characters_in_an_address_do_not_break_the_check() -> None:
     (finding,) = scan("f('https://a.example/\\ud800')")
     assert "\ud800" in finding.message
+
+
+# Files
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "open('.env')",
+        "load_dotenv('config/.env')",
+        "Path.home().joinpath('.aws/credentials')",
+        "open(os.path.join(home, '.ssh', 'id_rsa'))",
+    ],
+)
+def test_naming_a_secret_file_in_a_call_is_a_note(call: str) -> None:
+    (finding,) = scan(call)
+    assert finding.severity == "low" and "secret file" in finding.message
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "open('/var/log/a.log')",
+        "open('../a.txt')",
+        "open(f'/data/{x}')",
+        "io.open('C:\\\\a.txt')",
+        "pathlib.Path('~/notes')",
+        "os.path.expanduser('~')",
+    ],
+)
+def test_a_path_outside_the_folder_is_a_note(call: str) -> None:
+    (finding,) = scan(f"import io, os, pathlib\n{call}")
+    assert finding.severity == "low" and "outside" in finding.message
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "open('a.txt')",
+        "open('data/a.txt')",
+        "open('..a')",
+        "open(f'{x}/a')",
+        "open(x)",
+        "open()",
+        "route('/items')",
+        "open('.env.example')",
+        "print('Copy it to .env first')",
+    ],
+)
+def test_other_files_are_not_noted(call: str) -> None:
+    assert scan(call) == []
