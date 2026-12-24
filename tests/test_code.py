@@ -241,6 +241,72 @@ def test_a_parameter_that_cannot_hold_text_is_not_flagged(kind: str) -> None:
     assert shown(source, "medium") == []
 
 
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "Optional[int]",
+        "int | None",
+        "None | int | float",
+        "Union[int, bool, None]",
+        "Annotated[int, Field(ge=1)]",
+        "Annotated[Literal['a', 'b'], Field()]",
+        "Annotated[int | None, 'text']",
+        "Optional[Annotated[Literal['a'], 1]]",
+    ],
+)
+def test_a_type_made_of_harmless_types_is_not_flagged(kind: str) -> None:
+    imports = "from typing import Annotated, Literal, Optional, Union\n"
+    line = "subprocess.run(f'head -n {text} log', shell=True)"
+    assert shown(imports + tool(line, f"text: {kind} = 1"), "medium") == []
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "Optional[str]",
+        "str | None",
+        "int | None | str",
+        "Union[int, str]",
+        "Annotated[str, int]",
+        "Annotated[int | str, 1]",
+        "Optional",
+        "int + int",
+    ],
+)
+def test_a_type_with_a_part_that_can_hold_text_is_flagged(kind: str) -> None:
+    imports = "from typing import Annotated, Literal, Optional, Union\n"
+    assert shown(imports + tool("os.system(text)", f"text: {kind}"), "medium")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "shlex.join(['ls', *text])",
+        "'ls ' + ' '.join(shlex.quote(a) for a in text)",
+        "'ls ' + ' '.join([shlex.quote(a) for a in text if a != text])",
+        "'ls ' + ' '.join(f'-f {shlex.quote(a)}' for a in text)",
+        "'ls ' + ' '.join(map(shlex.quote, text))",
+        "'kill ' + ' '.join(str(p) for p in map(int, text))",
+    ],
+)
+def test_quoted_items_are_not_flagged(words: str) -> None:
+    assert shown(tool(f"subprocess.run({words}, shell=True)", "text: list[str]"), "medium") == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "' '.join(a for a in text)",
+        "' '.join(a + shlex.quote(a) for a in text)",
+        "' '.join(f'{a} {shlex.quote(a)}' for a in text)",
+        "' '.join(map(str, text))",
+        "' '.join(map(shlex.quote, [])) + text",
+    ],
+)
+def test_items_that_are_not_all_quoted_are_flagged(words: str) -> None:
+    assert shown(tool(f"subprocess.run({words}, shell=True)", "text: list[str]"), "medium")
+
+
 @pytest.mark.parametrize("kind", ["str", "int | str", "list[int]", "Any", "Path"])
 def test_other_annotations_are_flagged(kind: str) -> None:
     assert shown(tool("os.system(f'ls {text}')", f"text: {kind}"), "medium")

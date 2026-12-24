@@ -58,9 +58,12 @@ _CALLS = {
     "code": "builtins.exec builtins.eval",
     "file": "builtins.open io.open os.open pathlib.Path os.path.expanduser os.listdir",
     "compile": "builtins.compile",
-    "quote": "shlex.quote pipes.quote",
+    "quote": "shlex.quote shlex.join pipes.quote",
     "number": "builtins.int builtins.float",
     "bool": "builtins.bool",
+    "map": "builtins.map",
+    "union": "typing.Optional typing.Union",
+    "annotated": "typing.Annotated typing_extensions.Annotated",
     "literal": "typing.Literal typing_extensions.Literal",
     "download": """requests.get requests.request httpx.get httpx.request httpx.stream
         urllib.request.urlopen""",
@@ -79,7 +82,8 @@ _BUILTINS["__builtins__"] = "builtins"
 _SPLITS = [(n[:i], n[i + 1 :]) for n in _KIND for i, char in enumerate(n) if char == "."]
 _USEFUL, _SUFFIXES = {*_KIND, *(n for n, _ in _SPLITS)}, {"", *(n for _, n in _SPLITS)}
 # Names that make a parameter harmless. They count only if the file never binds them to more.
-_TRUSTED = [n for n, kind in _KIND.items() if kind in ("quote", "number", "bool", "literal")]
+_HARMLESS = ("quote", "number", "bool", "map", "union", "annotated", "literal")
+_TRUSTED = [name for name, kind in _KIND.items() if kind in _HARMLESS]
 _TRUSTED_IMPORTS = {*_TRUSTED, *(name.rpartition(".")[0] for name in _TRUSTED)}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"}
 _COMMAND_OPTIONS = ("command", "cmd", "args", "source")
@@ -229,11 +233,15 @@ class _File:
             place = place._replace(sink=sink)
         if isinstance(node, ast.Call):
             self.call(node, place)
-            safe = place.sink and self.trusted(node.func, "quote", "number")
+            safe = place.sink and self.is_safe(node)
             place = _Place(place.scope, None if safe else place.sink, in_call=True)
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             body = _Place(place.scope.new_child(self.parameters(node)))
             return ((c, body if isinstance(c, ast.stmt) else place) for c in children)
+        elif isinstance(node, ast.GeneratorExp | ast.ListComp) and place.sink:
+            parts = node.elt.values if isinstance(node.elt, ast.JoinedStr) else [node.elt]
+            if all(isinstance(part, ast.Constant) or self.is_safe(part) for part in parts):
+                place = place._replace(sink=None)
         elif isinstance(node, ast.IfExp):
             return (node.test, place._replace(sink=None)), (node.body, place), (node.orelse, place)
         elif isinstance(node, ast.Subscript):
@@ -257,9 +265,32 @@ class _File:
         tool = any(".".join(_dotted(maker)).strip(".").split(".")[-1] == "tool" for maker in makers)
         a, found = node.args, {}
         for p in (*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))):
-            kind = p.annotation.value if isinstance(p.annotation, ast.Subscript) else p.annotation
-            found[p.arg] = tool and not (kind and self.trusted(kind, "number", "bool", "literal"))
+            found[p.arg] = tool and not (p.annotation and self.is_fixed(p.annotation))
         return found
+
+    def is_fixed(self, annotation: ast.expr) -> bool:
+        """Say whether a type leaves no room for free text. Every part of a union must."""
+        todo = [annotation]
+        for kind in todo:
+            if isinstance(kind, ast.BinOp) and isinstance(kind.op, ast.BitOr):
+                todo += kind.left, kind.right
+            elif isinstance(kind, ast.Subscript) and self.trusted(kind.value, "union", "annotated"):
+                inner = kind.slice.elts if isinstance(kind.slice, ast.Tuple) else [kind.slice]
+                todo += inner if self.trusted(kind.value, "union") else inner[:1]
+            elif isinstance(kind, ast.Subscript) and self.trusted(kind.value, "literal"):
+                continue
+            elif not (isinstance(kind, ast.Constant) and kind.value is None):
+                if not self.trusted(kind, "number", "bool"):
+                    return False
+        return True
+
+    def is_safe(self, node: ast.expr) -> bool:
+        """Say whether this is quote(x), int(x) or map(quote, x), perhaps inside an f-string."""
+        node = node.value if isinstance(node, ast.FormattedValue) else node
+        if not isinstance(node, ast.Call):
+            return False
+        func = node.args[0] if node.args and self.trusted(node.func, "map") else node.func
+        return self.trusted(func, "quote", "number")
 
     def call(self, node: ast.Call, place: _Place) -> None:
         line = node.lineno
