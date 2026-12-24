@@ -4,6 +4,20 @@ from dataclasses import dataclass, field
 from typing import Literal, get_args
 
 Severity = Literal["low", "medium", "high"]
+# The scanned server chooses the texts and how many findings there are, so both have a limit.
+MAX_FINDINGS = 200  # of one check, with the closing note
+MAX_TEXT = 200  # characters of a name, a place or a part of the evidence
+
+
+def cut(text: str) -> str:
+    """Return a text with its middle left out if it is too long, and say so in that place.
+
+    Two long names can look the same afterwards, so only cut what is shown, not what is compared.
+    """
+    left = len(text) - MAX_TEXT
+    if left <= 0:
+        return text
+    return f"{text[: MAX_TEXT // 2]}[... {left} more characters ...]{text[-MAX_TEXT // 2 :]}"
 
 
 @dataclass(frozen=True)

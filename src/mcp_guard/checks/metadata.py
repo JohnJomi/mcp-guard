@@ -8,7 +8,7 @@ from mcp_guard.checks.language import language_hits
 from mcp_guard.checks.normalise import decoded
 from mcp_guard.checks.private_paths import Carriers, can_carry, private_path_hits
 from mcp_guard.checks.walk import Kind, Place, Text, texts
-from mcp_guard.findings import Finding
+from mcp_guard.findings import Finding, cut
 from mcp_guard.target import Target
 
 NAME = "metadata"
@@ -74,7 +74,8 @@ def _carriers(found: list[Text], places: dict[Place, str]) -> Callable[[Text], C
 
 def _finding(text: Text, hit: Hit, file: str) -> Finding:
     severity, message, evidence = hit
-    return Finding(NAME, severity, text.tool, f"{text.place}: {message}", evidence, file)
+    tool = None if text.tool is None else cut(text.tool)
+    return Finding(NAME, severity, tool, f"{cut(str(text.place))}: {message}", evidence, file)
 
 
 def _hits(text: str, kind: Kind, own: Own, carriers: Carriers, layer: int = 0) -> Iterator[Hit]:

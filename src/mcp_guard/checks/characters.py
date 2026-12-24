@@ -5,7 +5,7 @@ import unicodedata
 from collections.abc import Iterator
 
 from mcp_guard.checks.normalise import INVISIBLE, LOOKALIKES, WORD, is_latin
-from mcp_guard.findings import Severity
+from mcp_guard.findings import Severity, cut
 
 Hit = tuple[Severity, str, str]  # severity, message, evidence
 
@@ -73,7 +73,7 @@ def _lookalike(text: str) -> Iterator[Hit]:
         foreign = [char for char in word if not is_latin(char)]
         if 0 < len(foreign) < len(word) and all(char in LOOKALIKES for char in foreign):
             codes = ", ".join(sorted({f"U+{ord(char):04X}" for char in foreign}))
-            yield "medium", f"look-alike letters inside a Latin word: {codes}", word
+            yield "medium", f"look-alike letters inside a Latin word: {cut(codes)}", cut(word)
             return
     wide = None if _CJK.search(text) else _WIDE.search(text)
     if styled := wide or _MATHS.search(text):
@@ -94,5 +94,7 @@ def _scripts(text: str) -> Iterator[Hit]:
         counts["GREEK"] = sum(len(letters) for letters in words if len(letters) > 1)
     scripts = sorted(script.title() for script, count in counts.items() if count)
     if sum(counts.values()) > 2:
-        message = f"text in another script, which the word rules cannot read: {', '.join(scripts)}"
+        message = (
+            f"text in another script, which the word rules cannot read: {cut(', '.join(scripts))}"
+        )
         yield "low", message, text[:120]

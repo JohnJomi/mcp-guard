@@ -24,13 +24,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from mcp_guard.findings import Finding
+from mcp_guard.findings import MAX_FINDINGS, MAX_TEXT, Finding, cut
 from mcp_guard.target import MAX_BYTES, Target, TargetError, read_json
 
 NAME = "changes"
 VERSION = 1
-MAX_FINDINGS = 200  # with the closing note
-MAX_TEXT = 200  # characters of a tool name, and of each part of the evidence
 PARTS = ("description", "input schema", "other fields")
 _FIELDS = {"description": "description", "inputSchema": "input schema"}
 _HASH = re.compile("[0-9a-f]{64}")
@@ -73,7 +71,7 @@ def pins_text(target: Target) -> str:
         if not isinstance(name, str):
             raise TargetError(f"tools[{number}] has no text name, so it cannot be pinned")
         if name in pins:
-            raise TargetError(f"two tools are called {name[:MAX_TEXT]!a}, so they cannot be pinned")
+            raise TargetError(f"two tools are called {cut(name)!a}, so they cannot be pinned")
         pins[name] = _hashes(tool)
     text = json.dumps({"version": VERSION, "tools": pins}, indent=2, sort_keys=True) + "\n"
     if len(text) > MAX_BYTES:  # load_pins would refuse it
@@ -117,7 +115,7 @@ def changes_since(pins: Pins) -> Callable[[Target], list[Finding]]:
                 added.append(Finding(NAME, "medium", None, message, _canonical(tool)[:MAX_TEXT]))
                 continue
             seen.add(name)
-            shown = f"the tool {name[:MAX_TEXT]!a}"
+            shown = f"the tool {cut(name)!a}"
             if name not in pins:
                 message = f"{shown} was not there when the server was pinned"
                 added.append(Finding(NAME, "medium", name, message, _evidence(tool, PARTS)))
@@ -132,13 +130,16 @@ def changes_since(pins: Pins) -> Callable[[Target], list[Finding]]:
         # Pinned tools come first, so that new tools or more tools of one name cannot push them out.
         found = [*altered.values(), *added, *repeated]
         for name in sorted(pins.keys() - seen):
-            message = f"the tool {name[:MAX_TEXT]!a} was pinned and is no longer there"
+            message = f"the tool {cut(name)!a} was pinned and is no longer there"
             found.append(Finding(NAME, "low", name, message, ""))
         if len(found) > MAX_FINDINGS:
             left = len(found) - MAX_FINDINGS + 1
             note = Finding(NAME, "low", None, f"{left} more changes are not listed", "")
             found = [*found[: MAX_FINDINGS - 1], note]
-        return [replace(finding, file=target.snapshot) for finding in found]
+        return [
+            replace(f, tool=None if f.tool is None else cut(f.tool), file=target.snapshot)
+            for f in found
+        ]
 
     return check
 

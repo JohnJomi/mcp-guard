@@ -4,6 +4,7 @@ import tracemalloc
 from typing import Any
 
 from mcp_guard.checks.metadata import check_metadata
+from mcp_guard.checks.normalise import LOOKALIKES
 from mcp_guard.findings import Finding
 from mcp_guard.target import Target
 
@@ -114,3 +115,17 @@ def test_long_parameters_with_the_same_start_stay_apart() -> None:
     for end, severities in (("a", []), ("b", ["medium"])):  # a number cannot carry a file
         found = check(description=text.format(start + end), inputSchema=schema)
         assert [f.severity for f in found if "secret file" in f.message] == severities
+
+
+def test_every_text_of_a_finding_has_a_limit() -> None:
+    letters = "".join(LOOKALIKES)
+    scripts = "".join(chr(code) for code in range(0x370, 0x20000) if chr(code).isalpha())
+    schema = {"properties": {"k" * 9000: {"description": ORDER}}}
+    tool = {"description": f"b{letters * 99} {scripts}", "inputSchema": schema, "name": "n" * 9000}
+    found = check(**tool)
+    assert len(found) > 2
+    for f in found:
+        assert f.tool is not None
+        assert "8800 more characters" in f.tool
+        assert len(f.tool) < 250 and len(f.message) < 600 and len(f.evidence) < 250
+    assert any("description: asks" in f.message and "kkk[... " in f.message for f in found)

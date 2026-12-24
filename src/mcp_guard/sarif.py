@@ -34,7 +34,6 @@ RULES = {
     code.NAME: "A risky pattern in the Python source, or a file that could not be checked.",
     changes.NAME: "A tool is not what it was when the server was pinned.",
 }
-MAX_NAME = 200  # characters of a tool name in a location; the properties have all of it
 ROOT = "%SRCROOT%"  # stands for the scanned folder, whose real path is private
 
 
@@ -79,7 +78,7 @@ def _result(finding: Finding) -> dict[str, Any]:
         if finding.line is not None:
             location["physicalLocation"]["region"] = {"startLine": finding.line}
     if finding.tool is not None:
-        location["logicalLocations"] = [{"name": finding.tool[:MAX_NAME], "kind": "tool"}]
+        location["logicalLocations"] = [{"name": finding.tool, "kind": "tool"}]
     return {
         "ruleId": finding.check,
         "level": LEVELS[finding.severity],

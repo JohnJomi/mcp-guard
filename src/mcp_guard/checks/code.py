@@ -28,14 +28,12 @@ from contextlib import suppress
 from typing import NamedTuple
 
 from mcp_guard.checks.private_paths import names_secret_file
-from mcp_guard.findings import Finding, Severity
+from mcp_guard.findings import MAX_FINDINGS, MAX_TEXT, Finding, Severity
 from mcp_guard.target import Target
 
 NAME = "code"
-MAX_FINDINGS = 200  # over all files, with the closing note
 MAX_WORK = 4 * 10**10  # braces x length: Python takes this long, about 2 s, to split f-strings
 MAX_DECODED = 1000  # length of a constant that is looked at for an address
-MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 
 # What a decoder makes of a constant. Only codecs that hide text count, and none can grow it much.
 _HIDING = {"rot13": "rot13", "hex": "hex", "base64": "base64"}

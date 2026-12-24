@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from mcp_guard.findings import Finding
+from mcp_guard.findings import MAX_TEXT, Finding, cut
 
 GOOD: dict[str, Any] = {
     "check": "metadata",
@@ -45,3 +45,9 @@ def test_a_finding_cannot_be_changed() -> None:
 def test_the_place_does_not_make_a_finding_another_one() -> None:
     here, there = Finding(**GOOD, file="a.py", line=1), Finding(**GOOD, file="b.py", line=2)
     assert here == there and len({here, there}) == 1
+
+
+def test_only_a_long_text_is_cut_and_both_of_its_ends_are_shown() -> None:
+    longest = "x" * MAX_TEXT
+    assert cut(longest) == longest
+    assert cut(f"start{longest}end") == (f"start{'x' * 95}[... 8 more characters ...]{'x' * 97}end")

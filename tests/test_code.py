@@ -7,8 +7,8 @@ from collections.abc import Callable
 
 import pytest
 
-from mcp_guard.checks.code import MAX_DECODED, MAX_FINDINGS, check_code
-from mcp_guard.findings import Finding
+from mcp_guard.checks.code import MAX_DECODED, check_code
+from mcp_guard.findings import MAX_FINDINGS, Finding
 from mcp_guard.report import build_report
 from mcp_guard.target import Target
 

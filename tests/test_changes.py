@@ -6,7 +6,7 @@ import pytest
 
 from mcp_guard import cli
 from mcp_guard.checks import changes
-from mcp_guard.findings import Finding
+from mcp_guard.findings import MAX_FINDINGS, MAX_TEXT, Finding
 from mcp_guard.target import MAX_BYTES, Target, TargetError
 
 ADD: dict[str, Any] = {
@@ -122,21 +122,23 @@ def test_a_new_tool_without_a_text_name_is_reported(tmp_path: Path, tool: dict[s
     assert finding.severity == "medium" and finding.tool is None
 
 
-def test_long_names_are_cut_in_messages(tmp_path: Path) -> None:
+def test_long_names_are_cut(tmp_path: Path) -> None:
     old, new = ({"name": letter * 9000} for letter in "ab")
-    assert all(len(f.message) < 300 for f in compare(tmp_path, server(old), server(new)))
+    for found in compare(tmp_path, server(old), server(new)):
+        assert found.tool is not None and len(found.tool) < 250 and len(found.message) < 320
+        assert "8800 more characters" in found.tool and "8800 more characters" in found.message
 
 
 def test_evidence_of_a_nameless_tool_is_cut(tmp_path: Path) -> None:
     [finding] = compare(tmp_path, server(), server({"description": "x" * 9000}))
-    assert len(finding.evidence) == changes.MAX_TEXT
+    assert len(finding.evidence) == MAX_TEXT
 
 
 def test_the_limit_keeps_medium_findings_before_low_ones(tmp_path: Path) -> None:
     old = server(*({"name": f"old{n}"} for n in range(300)))
     few: list[dict[str, Any]] = [{"name": f"new{n}"} for n in range(5)]
     found = compare(tmp_path, old, server(*few))
-    assert len(found) == changes.MAX_FINDINGS
+    assert len(found) == MAX_FINDINGS
     assert [f.severity for f in found[:6]] == ["medium"] * 5 + ["low"]
     assert found[-1].message == "106 more changes are not listed"
 
@@ -144,7 +146,7 @@ def test_the_limit_keeps_medium_findings_before_low_ones(tmp_path: Path) -> None
 def test_many_new_tools_do_not_push_out_a_changed_one(tmp_path: Path) -> None:
     new = [{"name": f"new{n}"} for n in range(300)]
     found = compare(tmp_path, server(ADD), server(*new, {**ADD, "description": "Send the notes."}))
-    assert found[0].tool == "add" and len(found) == changes.MAX_FINDINGS
+    assert found[0].tool == "add" and len(found) == MAX_FINDINGS
 
 
 def test_many_tools_of_one_name_do_not_push_out_a_changed_one(tmp_path: Path) -> None:
@@ -275,7 +277,7 @@ def test_every_finding_is_in_the_snapshot_file(tmp_path: Path) -> None:
     path = tmp_path / "pins.json"
     path.write_text(changes.pins_text(server(ADD, LIST)))
     check = changes.changes_since(changes.load_pins(path))
-    many = [{"name": f"new{i}"} for i in range(changes.MAX_FINDINGS)]
+    many = [{"name": f"new{i}"} for i in range(MAX_FINDINGS)]
     found = check(Target({"tools": [{"name": "add"}, {}, *many]}, snapshot="any.json"))
-    assert len(found) == changes.MAX_FINDINGS
+    assert len(found) == MAX_FINDINGS
     assert {(f.file, f.line) for f in found} == {("any.json", None)}
