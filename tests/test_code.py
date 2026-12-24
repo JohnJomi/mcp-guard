@@ -221,6 +221,10 @@ def test_using_the_network_is_only_a_note(source: str) -> None:
         "exec(text)",
         "print(eval(text, {}))",
         "exec(compile(text, 'x', 'exec'))",
+        "eval(shlex.quote(text))",
+        "exec(shlex.join([text]))",
+        "exec(' '.join(shlex.quote(a) for a in text))",
+        "compile(shlex.quote(text), 'x', 'exec')",
         "compile(text, 'x', 'exec')",
     ],
 )
@@ -254,6 +258,7 @@ def test_a_parameter_inside_a_command_or_code_is_medium(line: str) -> None:
         "os.system('make -s' if text else 'make')",
         "os.system(COMMANDS[text])",
         "eval('x + 1', {'x': text})",
+        "eval(f'{int(text)} + 1')",
         "re.compile(text, re.I)",
         "model.eval(text)",
         "print(text)",

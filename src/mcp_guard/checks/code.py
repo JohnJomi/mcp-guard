@@ -106,8 +106,8 @@ _ADDRESS = re.compile(  # a web address, an email address, or an IP address of v
 )
 _NOTES = dict.fromkeys(("shell", "program", "start"), "runs a program")
 _NOTES |= {"code": "runs Python code", **dict.fromkeys(("download", "network"), "uses the network")}
-# A call that is given code or a command: what it is, its line, and whether it runs it at once.
-_Sink = tuple[str, int, bool]
+# A call that is given code or a command: what it is, its line, and the kind of call.
+_Sink = tuple[str, int, str]
 
 
 def check_code(target: Target) -> list[Finding] | None:
@@ -181,12 +181,10 @@ class _File:
                 self.rebound.update(*self.known(node).values())
 
     def imports(self, node: ast.Import | ast.ImportFrom) -> None:
+        prefix = "." * node.level + f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
         for item in node.names:
-            name, meaning = item.asname or item.name, item.name
-            if isinstance(node, ast.ImportFrom):
-                meaning = "." * node.level + f"{node.module}.{item.name}"
-            elif not item.asname:
-                name = meaning = item.name.partition(".")[0]
+            bound = item.name if prefix or item.asname else item.name.partition(".")[0]
+            name, meaning = item.asname or bound, prefix + bound
             if meaning not in (_PLAIN_STARS if name == "*" else _TRUSTED_IMPORTS):
                 self.rebound.add(name)
             if meaning in _USEFUL:
@@ -224,7 +222,7 @@ class _File:
     def visit(self, node: ast.AST, place: _Place) -> Iterable[tuple[ast.AST, _Place]]:
         children = ast.iter_child_nodes(node)
         sink = self.sinks.get(id(node))
-        if sink and (sink[2] or not place.sink):  # exec(compile(...)) runs what is inside
+        if sink and not (place.sink and sink[2] == "compile"):  # exec(compile(...)) runs it
             place = place._replace(sink=sink)
         if isinstance(node, ast.Call):
             self.call(node, place)
@@ -245,7 +243,7 @@ class _File:
                 self.add("low", f"a call contains the address {text}", node.lineno)
             elif names_secret_file(node.value):
                 self.add("low", f"a call names the secret file {node.value}", node.lineno)
-        if place.sink and self.is_harmless(node):
+        if place.sink and self.is_harmless(node, place.sink):
             place = place._replace(sink=None)
         return ((child, place) for child in children)
 
@@ -268,34 +266,34 @@ class _File:
             elif isinstance(kind, ast.Subscript) and self.trusted(base, "union", "annotated"):
                 inner = kind.slice.elts if isinstance(kind.slice, ast.Tuple) else [kind.slice]
                 todo += inner if self.trusted(base, "union") else inner[:1]
-            elif not self.trusted(base, "number", "fixed"):
-                if not isinstance(kind, ast.Constant) or kind.value is not None:
-                    return False
+            elif not (self.trusted(base, "number", "fixed") or getattr(kind, "value", 0) is None):
+                return False
         return True
 
-    def is_harmless(self, node: ast.AST) -> bool:
+    def is_harmless(self, node: ast.AST, sink: _Sink) -> bool:
         """Say whether nothing inside can be run: it is quoted, a number, or only compared."""
         if isinstance(node, ast.GeneratorExp | ast.ListComp):
             node = node.elt
             if isinstance(node, ast.JoinedStr):
                 values = [v.value for v in node.values if isinstance(v, ast.FormattedValue)]
-                return all(isinstance(v, ast.Call) and self.is_harmless(v) for v in values)
+                return all(isinstance(v, ast.Call) and self.is_harmless(v, sink) for v in values)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call):
             return node.attr in ("status_code", "ok") and "download" in self.known(node.value.func)
         if not isinstance(node, ast.Call):
             return isinstance(node, ast.Compare)
         func = node.args[0] if node.args and self.trusted(node.func, "map") else node.func
-        return self.trusted(func, "quote", "number")
+        # Quoting is for shells: in Python code, a quoted word is still a name.
+        return self.trusted(func, "number", "" if sink[2] in ("code", "compile") else "quote")
 
     def call(self, node: ast.Call, place: _Place) -> None:
-        line = node.lineno
+        line, run = node.lineno, place.sink if place.sink and place.sink[2] != "compile" else None
         for kind, names in self.known(node.func).items():
             name = names[0].removeprefix("builtins.")
             if kind in _NOTES:
                 self.add("low", f"{_NOTES[kind]} ({name})", line)
             plain = names == ["codecs.decode"] and _codec(_data(node)[-1]) in _PLAIN_CODECS
-            if place.sink and place.sink[2] and kind in ("download", "decode") and not plain:
-                self.add("high", f"{place.sink[0]} has a download or decode call: {name}", line)
+            if run and kind in ("download", "decode") and not plain:
+                self.add("high", f"{run[0]} has a download or decode call: {name}", line)
             what = "Python code" if kind in ("code", "compile") else "a shell command"
             if kind == "decode" and (address := _hidden_address(names, node)):
                 self.add("medium", f"a constant is decoded to the address {address}", line)
@@ -303,7 +301,7 @@ class _File:
                 self.add("low", f"names a path outside the server's folder ({name})", line)
             for command in _commands(kind, node):
                 if kind != "compile" or id(command) not in self.sinks:
-                    self.sinks[id(command)] = f"{what} ({name})", line, kind != "compile"
+                    self.sinks[id(command)] = f"{what} ({name})", line, kind
                 if what == "a shell command" and _pipes_download(_text(command)):
                     self.add("high", f"{what} pipes a download into an interpreter ({name})", line)
 
@@ -418,8 +416,8 @@ def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
     if kind in ("shell", "code") or (kind == "program" and in_shell):
         return first
     lists = [a.elts for a in (*call.args, *first) if isinstance(a, ast.List | ast.Tuple)]
-    if kind == "start":  # os.spawnl(mode, "/bin/sh", "sh", "-c", X)
-        lists += [call.args[i:] for i in range(3)]
+    # The program can come after a mode and a path: os.spawnl(mode, "/bin/sh", "sh", "-c", X)
+    lists += [call.args[i:] for i in range(3)] if kind == "start" else []
     return [x for items in lists for x in _script(items)]
 
 
