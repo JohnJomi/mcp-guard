@@ -66,12 +66,17 @@ def _holds_parameters(place: Place | None) -> bool:
     return place is not None and str(place.step).endswith("properties")
 
 
+def _described(t: Text) -> Place | None:
+    """Return what the field of this text belongs to. No field of a schema has a dot in its name."""
+    return None if "." in str(t.field.step) else t.field.parent
+
+
 def _carriers(found: list[Text], places: dict[Place, str]) -> Callable[[Text], Carriers]:
     """Return a lookup of the parameters that could carry a file's contents, for each text."""
     types: dict[Place, set[str]] = {}
     fixed: set[Place] = set()
     for t in found:
-        parent, field, in_list = t.field.parent, str(t.field.step), t.place is not t.field
+        parent, field, in_list = _described(t), str(t.field.step), t.place is not t.field
         if parent in places and t.kind != "name":
             if field.startswith("type"):
                 types.setdefault(parent, set()).add(t.text)
@@ -91,7 +96,7 @@ def _carriers(found: list[Text], places: dict[Place, str]) -> Callable[[Text], C
     names[None] = frozenset().union(*names.values())
 
     def of(t: Text) -> Carriers:
-        inside = t.kind == "text" and t.field.parent in able
+        inside = t.kind == "text" and _described(t) in able
         return Carriers(names.get(t.tool, frozenset()), t.tool, inside)
 
     return of
