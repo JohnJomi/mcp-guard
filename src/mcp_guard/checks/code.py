@@ -85,9 +85,9 @@ _USEFUL, _SUFFIXES = {*_KIND, *(n for n, _ in _SPLITS)}, {"", *(n for _, n in _S
 _HARMLESS = ("quote", "number", "bool", "map", "union", "annotated", "literal")
 _TRUSTED = [name for name, kind in _KIND.items() if kind in _HARMLESS]
 _TRUSTED_IMPORTS = {*_TRUSTED, *(name.rpartition(".")[0] for name in _TRUSTED)}
-_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"}
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+_WINDOWS_SHELLS, _WINDOWS_FLAGS = ("cmd", "powershell", "pwsh"), ("/c", "/k", "-c", "-command")
 _COMMAND_OPTIONS = ("command", "cmd", "args", "source")
-_SHELL_FLAG = re.compile(r"-[a-z]*c|-command|/[ck]")
 # One command of a shell script: a download, and a shell or interpreter that runs its input.
 _FETCH = re.compile(r"\s*(?:(?:sudo|env|-\S+|\w+=\S*)\s+)*(?:\S*/)?(?:curl|wget)\s")
 _RUN = re.compile(
@@ -352,31 +352,56 @@ def _dotted(node: ast.expr) -> tuple[str, str]:
     return node.id if isinstance(node, ast.Name) else "", ".".join(reversed(parts))
 
 
+def _options(call: ast.Call) -> dict[object, list[ast.expr]]:
+    """Return every value given by keyword, also through **{"shell": True}."""
+    found: dict[object, list[ast.expr]] = {}
+    todo: list[tuple[object, ast.expr]] = [(option.arg, option.value) for option in call.keywords]
+    for name, value in todo:
+        found.setdefault(name, []).append(value)
+        if name is None and isinstance(value, ast.Dict):
+            keys = (getattr(key, "value", None if key is None else "") for key in value.keys)
+            todo += zip(keys, value.values, strict=True)
+    return found
+
+
 def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
     """Return the arguments that are run as code or by a shell."""
     if kind not in ("shell", "program", "start", "code", "compile"):
         return []
-    options: dict[object, ast.expr] = {option.arg: option.value for option in call.keywords}
-    if isinstance(spread := options.get(None), ast.Dict):  # **{"shell": True}
-        pairs = zip(spread.keys, spread.values, strict=True)
-        options |= {key.value: value for key, value in pairs if isinstance(key, ast.Constant)}
-    first = call.args[:1] or [options[n] for n in _COMMAND_OPTIONS if n in options]
+    options = _options(call)
+    first = call.args[:1] or [v for name in _COMMAND_OPTIONS for v in options.get(name, [])]
     if kind == "compile":  # it needs three arguments, and re.compile takes two at most
         return first if len(call.args) + len(options) >= 3 else []
-    if kind in ("shell", "code") or getattr(options.get("shell"), "value", None) is True:
+    shell = [*options.get("shell", []), *call.args[8:9]]  # the ninth argument of Popen
+    if kind != "start" and any(isinstance(s, ast.Constant) and s.value for s in shell):
+        return first
+    if kind in ("shell", "code"):
         return first
     lists = [a.elts for a in (*call.args, *first) if isinstance(a, ast.List | ast.Tuple)]
-    return [x for items in (call.args, *lists) for x in _script(items)]
+    if kind == "start":  # os.spawnl(mode, "/bin/sh", "sh", "-c", X)
+        lists += [call.args[i:] for i in range(3)]
+    return [x for items in lists for x in _script(items)]
 
 
 def _script(items: list[ast.expr]) -> list[ast.expr]:
     """Return X of ["sh", "-c", X]. What follows X is only data for the script."""
-    values = [item.value if isinstance(item, ast.Constant) else None for item in items[:8]]
-    words = [value.lower() if isinstance(value, str) else "" for value in values]
-    if words and re.split(r"[/\\]", words[0])[-1].removesuffix(".exe") in _SHELLS:
-        for before, word, item in zip(words, words[1:], items[2:], strict=False):
-            if _SHELL_FLAG.fullmatch(word):
-                return [item]
-            if word[:1] != "-" and before[-1:] != "o":  # a script file, or `-o pipefail`
-                break
-    return []
+    name = _program(_text(items[0])) if items else ""
+    if name in _WINDOWS_SHELLS:  # these run all that follows
+        flags = (i for i, item in enumerate(items) if _text(item).lower() in _WINDOWS_FLAGS)
+        return items[next(flags, len(items)) + 1 :]
+    letters, i = _operand([_text(item) for item in items]) if name in _SHELLS else (set(), 0)
+    return items[i : i + 1] if "c" in letters else []
+
+
+def _program(word: str) -> str:
+    return re.split(r"[/\\]", word)[-1].lower().removesuffix(".exe")
+
+
+def _operand(words: list[str]) -> tuple[set[str], int]:
+    """Read the options of a shell: their letters, and where the first word after them is."""
+    letters, i = set[str](), 1
+    while i < len(words) and words[i][:1] in ("-", "+"):
+        short = words[i][1:2] != "-"
+        letters |= set(words[i][1:]) if short and words[i][0] == "-" else set()
+        i += 2 if (short and "o" in words[i]) or words[i] in ("--rcfile", "--init-file") else 1
+    return letters, i
