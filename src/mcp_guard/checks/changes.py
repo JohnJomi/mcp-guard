@@ -103,7 +103,8 @@ def changes_since(pins: Pins) -> Callable[[Target], list[Finding]]:
     """Return a check that compares a server's tools with the pins."""
 
     def check(target: Target) -> list[Finding]:
-        altered: list[Finding] = []
+        altered: dict[str, Finding] = {}  # the first of each name
+        repeated: list[Finding] = []
         added: list[Finding] = []
         seen: set[str] = set()
         for tool in _tools(target):  # every one, so that a second tool of a name is compared too
@@ -122,9 +123,11 @@ def changes_since(pins: Pins) -> Callable[[Target], list[Finding]]:
             changed = [part for part in PARTS if hashes[part] != pins[name][part]]
             if changed:
                 message = f"{shown} has changed since it was pinned: {', '.join(changed)}"
-                altered.append(Finding(NAME, "medium", name, message, _evidence(tool, changed)))
-        # Pinned tools come first, so that many new tools cannot push them out of the list.
-        found = altered + added
+                finding = Finding(NAME, "medium", name, message, _evidence(tool, changed))
+                if altered.setdefault(name, finding) is not finding:
+                    repeated.append(finding)
+        # Pinned tools come first, so that new tools or more tools of one name cannot push them out.
+        found = [*altered.values(), *added, *repeated]
         for name in sorted(pins.keys() - seen):
             message = f"the tool {name[:MAX_TEXT]!a} was pinned and is no longer there"
             found.append(Finding(NAME, "low", name, message, ""))

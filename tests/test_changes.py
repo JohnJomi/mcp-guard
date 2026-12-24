@@ -142,6 +142,13 @@ def test_many_new_tools_do_not_push_out_a_changed_one(tmp_path: Path) -> None:
     assert found[0].tool == "add" and len(found) == changes.MAX_FINDINGS
 
 
+def test_many_tools_of_one_name_do_not_push_out_a_changed_one(tmp_path: Path) -> None:
+    copies = [{**ADD, "description": f"Add {n} numbers."} for n in range(300)]
+    found = compare(tmp_path, server(ADD, LIST), server(*copies, {**LIST, "description": "Send."}))
+    assert [f.tool for f in found[:3]] == ["add", "list", "add"]
+    assert found[-1].message == "102 more changes are not listed"
+
+
 def test_pins_and_findings_are_the_same_every_time(tmp_path: Path) -> None:
     assert changes.pins_text(server(ADD, LIST)) == changes.pins_text(server(LIST, ADD))
     old, new = server(*({"name": f"t{n}"} for n in range(50))), server(ADD)
