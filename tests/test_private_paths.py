@@ -236,6 +236,7 @@ def test_the_type_is_read_from_the_schema() -> None:
     assert flagged(text, {"caption": {"anyOf": [{"type": "string"}, {"type": "null"}]}})
     assert not flagged(text, {"caption": {"type": ["integer", "null"]}})
     assert not flagged(text, {"caption": {"type": "string", "enum": ["a", "b"]}})
+    assert not flagged(text, {"caption": {"type": "string", "const": "a"}})
 
 
 def test_the_description_of_a_parameter_need_not_name_it() -> None:
