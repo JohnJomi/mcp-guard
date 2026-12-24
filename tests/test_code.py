@@ -352,11 +352,32 @@ def test_other_annotations_are_flagged(kind: str) -> None:
         "from builtins import str as int",
         "import builtins\nbuiltins.int = str",
         "for int in [str]: pass",
+        "match str:\n    case int: pass",
+        "match [str]:\n    case [*int]: pass",
+        "match {}:\n    case {**int}: pass",
+        "try: pass\nexcept E as int: pass",
+        "from helpers import *",
+        "from .math import *",
+        "import builtins as a, builtins as b\na.int = str",
+        "def f():\n    b.int = str\nimport builtins as b",
     ],
 )
 def test_a_changed_int_is_not_trusted(line: str) -> None:
     assert shown(f"{line}\n{tool('os.system(int(text))')}", "medium")
     assert shown(f"{line}\n{tool('os.system(text)', 'text: int')}", "medium")
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["from typing import *", "from math import *", "f(int=str)", "self.int = str", "a.int = str"],
+)
+def test_int_is_trusted_when_nothing_replaces_it(line: str) -> None:
+    assert shown(f"{line}\n{tool('os.system(str(int(text)))')}", "medium") == []
+
+
+def test_a_change_through_another_alias_of_shlex_counts() -> None:
+    aliases = "import shlex as a, shlex as b\nb.quote = str\n"
+    assert shown(aliases + tool("os.system(a.quote(text))"), "medium")
 
 
 def test_only_the_real_quote_is_trusted() -> None:

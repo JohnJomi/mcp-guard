@@ -85,6 +85,8 @@ _USEFUL, _SUFFIXES = {*_KIND, *(n for n, _ in _SPLITS)}, {"", *(n for _, n in _S
 _HARMLESS = ("quote", "number", "bool", "map", "union", "annotated", "literal")
 _TRUSTED = [name for name, kind in _KIND.items() if kind in _HARMLESS]
 _TRUSTED_IMPORTS = {*_TRUSTED, *(name.rpartition(".")[0] for name in _TRUSTED)}
+# A star import of any other module can replace these names.
+_PLAIN_STARS = {f"{n}.*" for n in ("math", "tkinter", "ctypes", *(n for n, _ in _SPLITS))}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 _WINDOWS_SHELLS, _WINDOWS_FLAGS = ("cmd", "powershell", "pwsh"), ("/c", "/k", "-c", "-command")
 _COMMAND_OPTIONS = ("command", "cmd", "args", "source")
@@ -179,10 +181,13 @@ class _File:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import | ast.ImportFrom):
                 self.imports(node)
-            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.arg):
-                self.rebound.add(node.arg if isinstance(node, ast.arg) else node.name)
-            elif isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Store):
-                self.rebound.add(".".join(_dotted(node)))
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                self.rebound.add(node.id)
+            elif not isinstance(node, ast.alias | ast.keyword):  # functions, except, match, ...
+                self.rebound |= {getattr(node, field, "") for field in ("name", "arg", "rest")}
+        for node in ast.walk(tree):  # now all imports are known: b.int = str
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+                self.rebound.update(*self.known(node).values())
 
     def imports(self, node: ast.Import | ast.ImportFrom) -> None:
         for item in node.names:
@@ -191,7 +196,7 @@ class _File:
                 meaning = "." * node.level + f"{node.module}.{item.name}"
             elif not item.asname:
                 name = meaning = item.name.partition(".")[0]
-            if meaning not in _TRUSTED_IMPORTS:
+            if meaning not in (_PLAIN_STARS if name == "*" else _TRUSTED_IMPORTS):
                 self.rebound.add(name)
             if meaning in _USEFUL:
                 self.names.setdefault(name, set()).add(meaning)
@@ -213,9 +218,8 @@ class _File:
         return kinds
 
     def trusted(self, func: ast.expr, *kinds: str) -> bool:
-        base, suffix = _dotted(func)
         names = [name for kind in kinds for name in self.known(func).get(kind, ())]
-        return bool(names) and self.rebound.isdisjoint([base, f"{base}.{suffix}", *names])
+        return bool(names) and self.rebound.isdisjoint([_dotted(func)[0], "*", *names])
 
     def add(self, severity: Severity, message: str, line: int) -> None:
         self.found.add(severity, message, f"{self.file}:{line}: ", self.lines[line - 1])
