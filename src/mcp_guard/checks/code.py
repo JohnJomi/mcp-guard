@@ -4,7 +4,6 @@ The source is parsed and never run. Only import aliases are looked up. Values ar
 these are NOT seen: values kept in variables, what helper functions do, leaked secrets, silent
 copies of data, extra mail recipients, renamed functions (`s = os.system`), decorators that are
 not called `tool`, and code that is not Python.
-
 A finding says that a pattern is there, not that it is an attack. Low findings are notes.
 """
 
@@ -26,6 +25,7 @@ from mcp_guard.target import Target
 
 NAME = "code"
 MAX_FINDINGS = 200  # over all files, with the closing note
+MAX_WORK = 4 * 10**10  # braces x length: Python takes this long, about 2 s, to split f-strings
 MAX_DECODED = 1000  # length of a constant that is looked at for an address
 MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 
@@ -72,8 +72,7 @@ _CALLS = {
     + "".join(f" {library}.{verb}" for library in ("requests", "httpx") for verb in _VERBS.split()),
 }
 _KIND = {name: kind for kind, names in _CALLS.items() for name in names.split()}
-# Decoders are kinds of their own, so that none is lost when a name has several meanings.
-_KIND |= {name: name for name in _DECODERS}
+_KIND |= dict.fromkeys(_DECODERS, "decode")
 _BUILTINS = {n.split(".")[1]: ".".join(n.split(".")[:2]) for n in _KIND if n[:9] == "builtins."}
 _BUILTINS["__builtins__"] = "builtins"
 # What an import can usefully bind, and what can follow that.
@@ -83,6 +82,7 @@ _USEFUL, _SUFFIXES = {*_KIND, *(n for n, _ in _SPLITS)}, {"", *(n for _, n in _S
 _TRUSTED = [n for n, kind in _KIND.items() if kind in ("quote", "number", "bool", "literal")]
 _TRUSTED_IMPORTS = {*_TRUSTED, *(name.rpartition(".")[0] for name in _TRUSTED)}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"}
+_COMMAND_OPTIONS = ("command", "cmd", "args", "source")
 _SHELL_FLAG = re.compile(r"-[a-z]*c|-command|/[ck]")
 # One command of a shell script: a download, and a shell or interpreter that runs its input.
 _FETCH = re.compile(r"\s*(?:(?:sudo|env|-\S+|\w+=\S*)\s+)*(?:\S*/)?(?:curl|wget)\s")
@@ -91,6 +91,7 @@ _RUN = re.compile(
     r"(?:(?:ba|z|da|k)?sh(?:\s+-[abd-z]*s\s.*|(?:\s+-[abd-z]*)*)"
     r"|(?:python[\d.]*|perl|ruby|node|php)(?:\s+-(?:\s.*)?|\s+-u)?)(?:\s*(?:&|\)|\d?>).*)?\s*"
 )
+_F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])['\"]")
 _OUTSIDE = re.compile(r"[~/\\]|[A-Za-z]:[/\\]|(?:\.[/\\])?\.\.(?:[/\\]|$)")
 _BYTE = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
 _ADDRESS = re.compile(  # a web address, an email address, or an IP address of version 4 or 6
@@ -104,6 +105,8 @@ _NOTES = {
     **dict.fromkeys(("download", "network"), "uses the network"),
     "code": "runs Python code",
 }
+# A call that is given code or a command: what it is, its line, and whether it runs it at once.
+_Sink = tuple[str, int, bool]
 
 
 def check_code(target: Target) -> list[Finding] | None:
@@ -113,12 +116,14 @@ def check_code(target: Target) -> list[Finding] | None:
     found = _Found()
     for file, text in target.sources.items():
         try:
+            if _F_STRING.search(text) and text.count("{") * len(text) > MAX_WORK:
+                raise ValueError("too many braces beside an f-string")
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")  # odd escapes in the source are not our output
                 tree = ast.parse(text)
         except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
-            reason = f"not fully checked: the file cannot be parsed ({type(exc).__name__})"
-            found.add("medium", reason, _cut(file))
+            reason = f"not fully checked: the file cannot be parsed ({type(exc).__name__}: {exc})"
+            found.add("medium", reason, file)
         else:
             _File(file, text, tree, found).read(tree)
     return found.listed()
@@ -135,13 +140,13 @@ class _Found:
         self.kept: dict[Severity, dict[Finding, None]] = {"high": {}, "medium": {}, "low": {}}
         self.more = False
 
-    def add(self, severity: Severity, message: str, evidence: str) -> None:
+    def add(self, severity: Severity, message: str, evidence: str, line: str = "") -> None:
         kept = self.kept[severity]
-        finding = Finding(NAME, severity, None, _cut(message), evidence)
-        if len(kept) < MAX_FINDINGS:
-            kept[finding] = None
-        elif finding not in kept:
+        if len(kept) >= MAX_FINDINGS:
             self.more = True
+            return
+        shown = _cut(evidence) + _cut(line[: 2 * MAX_TEXT].strip())  # a line can be a whole file
+        kept[Finding(NAME, severity, None, _cut(message), shown)] = None
 
     def listed(self) -> list[Finding]:
         found = [finding for kept in self.kept.values() for finding in kept]
@@ -149,10 +154,6 @@ class _Found:
             return found
         note = Finding(NAME, "low", None, "more not listed: there are too many findings", "")
         return [*found[: MAX_FINDINGS - 1], note]
-
-
-# A call that is given code or a command: what it is, its line, and whether it runs it at once.
-_Sink = tuple[str, int, bool]
 
 
 class _Place(NamedTuple):  # what is around a node
@@ -164,10 +165,10 @@ class _Place(NamedTuple):  # what is around a node
 
 class _File:
     def __init__(self, file: str, text: str, tree: ast.Module, found: _Found) -> None:
-        self.file, self.found = _cut(file), found
+        self.file, self.found = file[-MAX_TEXT // 2 :], found
         self.lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         self.names: dict[str, set[str]] = {}  # name in this file -> known meanings, all kept
-        self.calls: dict[tuple[str, str], dict[str, str]] = {}
+        self.calls: dict[tuple[str, str], dict[str, list[str]]] = {}
         self.rebound: set[str] = set()  # names that are bound to something else than an import
         self.sinks: dict[int, _Sink] = {}  # id of a node that is code or a command
         for node in ast.walk(tree):
@@ -194,30 +195,28 @@ class _File:
                     bound = inner.partition(".")[0]
                     self.names.setdefault(bound, set()).add(f"{module}.{bound}")
 
-    def known(self, func: ast.expr) -> dict[str, str]:
-        """Return the library calls this can be: kind -> name."""
+    def known(self, func: ast.expr) -> dict[str, list[str]]:
+        """Return the library calls this can be: kind -> names."""
         key = base, suffix = _dotted(func)
-        if suffix not in _SUFFIXES:
-            return {}
-        if key not in self.calls:
-            meanings = {_BUILTINS.get(base, ""), *self.names.get(base, ())}
-            full = sorted(f"{meaning}.{suffix}" if suffix else meaning for meaning in meanings)
-            self.calls[key] = {_KIND[name]: name for name in full if name in _KIND}
-        return self.calls[key]
+        if key in self.calls or suffix not in _SUFFIXES:
+            return self.calls.get(key, {})
+        meanings = {_BUILTINS.get(base, ""), *self.names.get(base, ())}
+        kinds = self.calls[key] = {}
+        for name in sorted(f"{meaning}.{suffix}".strip(".") for meaning in meanings):
+            if name in _KIND:
+                kinds.setdefault(_KIND[name], []).append(name)
+        return kinds
 
     def trusted(self, func: ast.expr, *kinds: str) -> bool:
         base, suffix = _dotted(func)
-        names = [name for kind, name in self.known(func).items() if kind in kinds]
+        names = [name for kind in kinds for name in self.known(func).get(kind, ())]
         return bool(names) and self.rebound.isdisjoint([base, f"{base}.{suffix}", *names])
 
     def add(self, severity: Severity, message: str, line: int) -> None:
-        text = self.lines[line - 1][: 2 * MAX_TEXT]  # one line can be the whole file
-        shown = _cut(text.strip())
-        self.found.add(severity, message, f"{self.file}:{line}: {shown}")
+        self.found.add(severity, message, f"{self.file}:{line}: ", self.lines[line - 1])
 
     def read(self, tree: ast.Module) -> None:
-        """Visit every node once, in the order of the file."""
-        todo: list[tuple[ast.AST, _Place]] = [(tree, _Place())]
+        todo: list[tuple[ast.AST, _Place]] = [(tree, _Place())]  # each node once, in file order
         while todo:
             node, place = todo.pop()
             todo.extend(reversed([*self.visit(node, place)]))
@@ -227,23 +226,23 @@ class _File:
         sink = self.sinks.get(id(node))
         if sink and (sink[2] or not place.sink):  # exec(compile(...)) runs what is inside
             place = place._replace(sink=sink)
-        beside = place._replace(sink=None)  # for parts that only choose or make a safe value
         if isinstance(node, ast.Call):
             self.call(node, place)
-            place = beside if self.trusted(node.func, "quote", "number") else place
-            place = place._replace(in_call=True)
+            safe = place.sink and self.trusted(node.func, "quote", "number")
+            place = _Place(place.scope, None if safe else place.sink, in_call=True)
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             body = _Place(place.scope.new_child(self.parameters(node)))
             return ((c, body if isinstance(c, ast.stmt) else place) for c in children)
         elif isinstance(node, ast.IfExp):
-            return (node.test, beside), (node.body, place), (node.orelse, place)
+            return (node.test, place._replace(sink=None)), (node.body, place), (node.orelse, place)
         elif isinstance(node, ast.Subscript):
-            return (node.value, place), (node.slice, beside)
+            return (node.value, place), (node.slice, place._replace(sink=None))
         elif isinstance(node, ast.Compare):
-            place = beside
-        elif isinstance(node, ast.Name) and place.sink and place.scope.get(node.id):
-            message = f"the parameter `{node.id[:60]}` is used inside {place.sink[0]}"
-            self.add("medium", message, place.sink[1])
+            place = place._replace(sink=None)  # a comparison only chooses, like a test or an index
+        elif isinstance(node, ast.Name) and place.sink:
+            if next((names[node.id] for names in place.scope.maps if node.id in names), False):
+                message = f"the parameter `{node.id[:60]}` is used inside {place.sink[0]}"
+                self.add("medium", message, place.sink[1])
         elif isinstance(node, ast.Constant) and place.in_call and isinstance(node.value, str):
             if _ADDRESS.fullmatch(text := node.value[:MAX_DECODED]):
                 self.add("low", f"a call contains the address {text}", node.lineno)
@@ -263,17 +262,15 @@ class _File:
 
     def call(self, node: ast.Call, place: _Place) -> None:
         line = node.lineno
-        for kind, name in self.known(node.func).items():
-            name = name.removeprefix("builtins.")
+        for kind, names in self.known(node.func).items():
+            name = names[0].removeprefix("builtins.")
             if kind in _NOTES:
                 self.add("low", f"{_NOTES[kind]} ({name})", line)
-            if place.sink and place.sink[2] and (kind == "download" or kind in _DECODERS):
-                self.add(
-                    "high", f"{place.sink[0]} contains a download or decode call: {name}", line
-                )
+            if place.sink and place.sink[2] and kind in ("download", "decode"):
+                self.add("high", f"{place.sink[0]} has a download or decode call: {name}", line)
             what = "Python code" if kind in ("code", "compile") else "a shell command"
-            if kind in _DECODERS and _ADDRESS.fullmatch(hidden := _decoded(kind, node)):
-                self.add("medium", f"a constant is decoded ({name}) to the address {hidden}", line)
+            if kind == "decode" and (address := _hidden_address(names, node)):
+                self.add("medium", f"a constant is decoded to the address {address}", line)
             if kind == "file" and node.args and _OUTSIDE.match(_text(node.args[0])):
                 self.add("low", f"names a path outside the server's folder ({name})", line)
             for command in _commands(kind, node):
@@ -290,14 +287,16 @@ def _text(node: ast.expr) -> str:
     return "".join(value for value in values if isinstance(value, str))
 
 
-def _decoded(decoder: str, call: ast.Call) -> str:
-    """Return the text a decoder makes of a constant, or nothing if there is none."""
-    values = (arg.value for arg in call.args[:2] if isinstance(arg, ast.Constant))
-    data = [value for value in values if isinstance(value, str | bytes)]
-    with suppress(Exception):  # the decoders raise many kinds of errors on wrong input
-        if len(data[0]) <= MAX_DECODED:
+def _hidden_address(decoders: list[str], call: ast.Call) -> str:
+    """Return the address that a constant is decoded to, or nothing."""
+    args = [*call.args, *(option.value for option in call.keywords)][:2]
+    data = [v for a in args if isinstance(v := getattr(a, "value", None), str | bytes)]
+    for decoder in decoders if data and len(data[0]) <= MAX_DECODED else ():
+        with suppress(Exception):  # the decoders raise many kinds of errors on wrong input
             plain = _DECODERS[decoder](*data)
-            return (plain if isinstance(plain, str) else plain.decode()).strip()
+            text = (plain if isinstance(plain, str) else plain.decode()).strip()
+            if _ADDRESS.fullmatch(text):
+                return text
     return ""
 
 
@@ -329,12 +328,10 @@ def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
     if isinstance(spread := options.get(None), ast.Dict):  # **{"shell": True}
         pairs = zip(spread.keys, spread.values, strict=True)
         options |= {key.value: value for key, value in pairs if isinstance(key, ast.Constant)}
-    named = [options[n] for n in ("command", "cmd", "args", "source") if n in options]
-    first = call.args[:1] or named
+    first = call.args[:1] or [options[n] for n in _COMMAND_OPTIONS if n in options]
     if kind == "compile":  # it needs three arguments, and re.compile takes two at most
         return first if len(call.args) + len(options) >= 3 else []
-    shell = options.get("shell")
-    if kind in ("shell", "code") or (isinstance(shell, ast.Constant) and shell.value):
+    if kind in ("shell", "code") or getattr(options.get("shell"), "value", None) is True:
         return first
     lists = [a.elts for a in (*call.args, *first) if isinstance(a, ast.List | ast.Tuple)]
     return [x for items in (call.args, *lists) for x in _script(items)]
