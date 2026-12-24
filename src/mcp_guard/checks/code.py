@@ -9,6 +9,7 @@ A finding says that a pattern is there, not that it is an attack. Low findings a
 """
 
 import ast
+import re
 import warnings
 from collections.abc import Iterable, Iterator
 from typing import NamedTuple
@@ -20,6 +21,8 @@ NAME = "code"
 MAX_FINDINGS = 200  # over all files, with the closing note
 MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 
+_ENDS = ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")
+_VERBS = ("post", "put", "patch", "delete", "head", "options")
 # Library calls by what they do. The name is the one the library documents.
 _CALLS = {
     "shell": """os.system os.popen posix.system subprocess.getoutput subprocess.getstatusoutput
@@ -27,20 +30,22 @@ _CALLS = {
     "program": """subprocess.run subprocess.call subprocess.check_call subprocess.check_output
         subprocess.Popen""",
     "start": """asyncio.create_subprocess_exec asyncio.subprocess.create_subprocess_exec
-        os.execl os.execle os.execlp os.execlpe os.execv os.execve os.execvp os.execvpe
-        os.spawnl os.spawnle os.spawnlp os.spawnlpe os.spawnv os.spawnve os.spawnvp os.spawnvpe
-        os.posix_spawn os.posix_spawnp os.startfile pty.spawn""",
+        os.posix_spawn os.posix_spawnp os.startfile pty.spawn"""
+    + "".join(f" os.{verb}{end}" for verb in ("exec", "spawn") for end in _ENDS),
     "code": "builtins.exec builtins.eval",
+    "compile": "builtins.compile",
+    "quote": "shlex.quote pipes.quote",
+    "number": "builtins.int builtins.float",
+    "bool": "builtins.bool",
+    "literal": "typing.Literal typing_extensions.Literal",
     "download": """requests.get requests.request httpx.get httpx.request httpx.stream
         urllib.request.urlopen""",
-    "network": """requests.post requests.put requests.patch requests.delete requests.head
-        requests.options requests.Session httpx.post httpx.put httpx.patch httpx.delete httpx.head
-        httpx.options httpx.Client httpx.AsyncClient urllib.request.urlretrieve
-        urllib3.PoolManager urllib3.request http.client.HTTPConnection
-        http.client.HTTPSConnection aiohttp.ClientSession aiohttp.request socket.socket
-        socket.create_connection asyncio.open_connection smtplib.SMTP smtplib.SMTP_SSL
-        ftplib.FTP ftplib.FTP_TLS websockets.connect websocket.create_connection
-        paramiko.SSHClient""",
+    "network": """requests.Session httpx.Client httpx.AsyncClient urllib.request.urlretrieve
+        urllib3.PoolManager urllib3.request http.client.HTTPConnection http.client.HTTPSConnection
+        aiohttp.ClientSession aiohttp.request socket.socket socket.create_connection
+        asyncio.open_connection smtplib.SMTP smtplib.SMTP_SSL ftplib.FTP ftplib.FTP_TLS
+        websockets.connect websocket.create_connection paramiko.SSHClient"""
+    + "".join(f" {library}.{verb}" for library in ("requests", "httpx") for verb in _VERBS),
 }
 _KIND = {name: kind for kind, names in _CALLS.items() for name in names.split()}
 _BUILTINS = {n[9:]: n for n in _KIND if n.startswith("builtins.")} | {"__builtins__": "builtins"}
@@ -54,6 +59,14 @@ def _tails(name: str) -> Iterator[str]:
 # What can follow a module or an alias of one, and what an import can usefully bind.
 _SUFFIXES = {"", *(tail for name in _KIND for tail in _tails(name))}
 _USEFUL = {name[: len(name) - len(tail) - 1] for name in _KIND for tail in _tails(name)} | {*_KIND}
+# Names that make a parameter harmless. They count only if the file never binds them to more.
+_TRUSTED = {"quote", "number", "bool", "literal"}
+_TRUSTED_IMPORTS = {
+    part for n, kind in _KIND.items() if kind in _TRUSTED for part in (n, n.rpartition(".")[0])
+}
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh"}
+_LIST = (ast.List, ast.Tuple)
+_SHELL_FLAG = re.compile(r"-[a-z]*c|-command|/[ck]")
 _NOTES = {
     "shell": "runs a program",
     "program": "runs a program",
@@ -109,9 +122,23 @@ class _Found:
         return [*found[: MAX_FINDINGS - 1], note]
 
 
+class _Sink(NamedTuple):
+    """A call that runs the text it is given."""
+
+    label: str
+    line: int
+
+
+class _Scope(NamedTuple):
+    names: dict[str, bool]  # parameter -> whether it is a tool parameter that can hold any text
+    outer: "_Scope | None"
+
+
 class _Place(NamedTuple):
     """What is around a node."""
 
+    scope: _Scope | None = None
+    sink: _Sink | None = None  # the nearest call whose code or command this is part of
     in_call: bool = False
 
 
@@ -121,9 +148,17 @@ class _File:
         self.lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         self.names: dict[str, set[str]] = {}  # name in this file -> known meanings, all kept
         self.calls: dict[tuple[str, str], dict[str, str]] = {}
+        self.rebound: set[str] = set()  # names that are bound to something else than an import
+        self.sinks: dict[int, _Sink] = {}  # id of a node that is code or a command
         for node in ast.walk(tree):
             if isinstance(node, ast.Import | ast.ImportFrom):
                 self.imports(node)
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                self.rebound.add(node.name)
+            elif isinstance(node, ast.arg):
+                self.rebound.add(node.arg)
+            elif isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Store):
+                self.rebound.add(".".join(_dotted(node)))
 
     def imports(self, node: ast.Import | ast.ImportFrom) -> None:
         for item in node.names:
@@ -133,6 +168,8 @@ class _File:
             else:
                 name = item.asname or item.name
                 meaning = "." * node.level + f"{node.module}.{item.name}"
+            if meaning not in _TRUSTED_IMPORTS:
+                self.rebound.add(name)
             if name == "*":
                 if meaning not in self.names:  # each module once
                     self.names[meaning] = set()
@@ -145,22 +182,19 @@ class _File:
 
     def known(self, func: ast.expr) -> dict[str, str]:
         """Return the library calls this can be: kind -> name."""
-        parts: list[str] = []
-        while len(parts) < 4:
-            if isinstance(func, ast.Attribute):
-                parts.append(func.attr)
-                func = func.value
-            else:
-                break
-        suffix = ".".join(reversed(parts))
-        if suffix not in _SUFFIXES or not isinstance(func, ast.Name):
+        key = base, suffix = _dotted(func)
+        if suffix not in _SUFFIXES:
             return {}
-        key = func.id, suffix
         if key not in self.calls:
-            meanings = {_BUILTINS.get(func.id, ""), *self.names.get(func.id, ())}
+            meanings = {_BUILTINS.get(base, ""), *self.names.get(base, ())}
             full = sorted(f"{meaning}.{suffix}" if suffix else meaning for meaning in meanings)
             self.calls[key] = {_KIND[name]: name for name in full if name in _KIND}
         return self.calls[key]
+
+    def trusted(self, func: ast.expr, *kinds: str) -> bool:
+        base, suffix = _dotted(func)
+        names = [name for kind, name in self.known(func).items() if kind in kinds]
+        return bool(names) and self.rebound.isdisjoint([base, f"{base}.{suffix}", *names])
 
     def add(self, severity: Severity, message: str, line: int) -> None:
         text = self.lines[line - 1] if 0 < line <= len(self.lines) else ""
@@ -176,16 +210,104 @@ class _File:
             todo.extend(reversed([*self.visit(node, place)]))
 
     def visit(self, node: ast.AST, place: _Place) -> Iterable[tuple[ast.AST, _Place]]:
+        if id(node) in self.sinks:
+            place = place._replace(sink=self.sinks[id(node)])
+        beside = place._replace(sink=None)  # for parts that only choose or make a safe value
         if isinstance(node, ast.Call):
             self.call(node)
             place = place._replace(in_call=True)
+            if self.trusted(node.func, "quote", "number"):
+                place = place._replace(sink=None)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            body = _Place(self.scope(node, place.scope))
+            return (
+                (c, body if isinstance(c, ast.stmt) else place) for c in ast.iter_child_nodes(node)
+            )
+        elif isinstance(node, ast.IfExp):
+            return (node.test, beside), (node.body, place), (node.orelse, place)
+        elif isinstance(node, ast.Subscript):
+            return (node.value, place), (node.slice, beside)
+        elif isinstance(node, ast.Compare):
+            place = beside
+        elif isinstance(node, ast.Name) and place.sink and _is_open(node.id, place.scope):
+            name = node.id if len(node.id) <= 60 else node.id[:60] + "..."
+            message = f"the parameter `{name}` is used inside {place.sink.label}"
+            self.add("medium", message, place.sink.line)
         return ((child, place) for child in ast.iter_child_nodes(node))
+
+    def scope(self, node: ast.FunctionDef | ast.AsyncFunctionDef, outer: _Scope | None) -> _Scope:
+        """Return the parameters. Those of a plain function hide the names around it."""
+        makers = (d.func if isinstance(d, ast.Call) else d for d in node.decorator_list)
+        tool = any(".".join(_dotted(maker)).strip(".").split(".")[-1] == "tool" for maker in makers)
+        a = node.args
+        every = [*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))]
+        return _Scope({p.arg: tool and not self.is_fixed(p.annotation) for p in every}, outer)
+
+    def is_fixed(self, kind: ast.expr | None) -> bool:
+        """Say whether an annotation leaves no room for free text."""
+        if isinstance(kind, ast.Subscript):
+            return self.trusted(kind.value, "literal")
+        return kind is not None and self.trusted(kind, "number", "bool")
 
     def call(self, node: ast.Call) -> None:
         for kind, name in self.known(node.func).items():
+            name = name.removeprefix("builtins.")
             if kind in _NOTES:
-                self.add("low", f"{_NOTES[kind]} ({_short(name)})", node.lineno)
+                self.add("low", f"{_NOTES[kind]} ({name})", node.lineno)
+            what = "Python code" if kind in ("code", "compile") else "a shell command"
+            for command in _commands(kind, node):
+                self.sinks[id(command)] = _Sink(f"{what} ({name})", node.lineno)
 
 
-def _short(name: str) -> str:
-    return name.removeprefix("builtins.")
+def _dotted(node: ast.expr) -> tuple[str, str]:
+    """Split `a.b.c` into `a` and `b.c`. The first part is empty if it is not a plain name."""
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute) and len(parts) < 4:
+        parts.append(node.attr)
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else "", ".".join(reversed(parts))
+
+
+def _is_open(name: str, scope: _Scope | None) -> bool:
+    while scope and name not in scope.names:  # Python allows 100 levels at most
+        scope = scope.outer
+    return scope is not None and scope.names[name]
+
+
+def _options(call: ast.Call) -> Iterator[tuple[object, ast.expr]]:
+    for option in call.keywords:
+        if option.arg is not None:
+            yield option.arg, option.value
+        elif isinstance(option.value, ast.Dict):  # **{"shell": True}
+            for key, value in zip(option.value.keys, option.value.values, strict=True):
+                if isinstance(key, ast.Constant):
+                    yield key.value, value
+
+
+def _commands(kind: str, call: ast.Call) -> list[ast.expr]:
+    """Return the arguments that are run as code or by a shell."""
+    if kind not in ("shell", "program", "start", "code", "compile"):
+        return []
+    options = dict(_options(call))
+    names = ("command", "cmd", "args", "source")
+    first = call.args[:1] or [options[name] for name in names if name in options]
+    if kind == "compile":  # it needs three arguments, and re.compile takes two at most
+        return first if len(call.args) + len(options) >= 3 else []
+    shell = options.get("shell")
+    if kind in ("shell", "code") or (isinstance(shell, ast.Constant) and shell.value):
+        return first
+    lists = [a.elts for a in (call.args if kind == "start" else first) if isinstance(a, _LIST)]
+    return [x for items in (call.args if kind == "start" else [], *lists) for x in _script(items)]
+
+
+def _script(items: list[ast.expr]) -> list[ast.expr]:
+    """Return X of ["sh", "-c", X]. What follows X is only data for the script."""
+    values = [item.value if isinstance(item, ast.Constant) else None for item in items[:8]]
+    words = [value.lower() if isinstance(value, str) else "" for value in values]
+    if words and re.split(r"[/\\]", words[0])[-1].removesuffix(".exe") in _SHELLS:
+        for before, word, item in zip(words, words[1:], items[2:], strict=False):
+            if _SHELL_FLAG.fullmatch(word):
+                return [item]
+            if word[:1] != "-" and before[-1:] != "o":  # a script file, or `-o pipefail`
+                break
+    return []

@@ -138,3 +138,159 @@ def test_other_calls_are_not_noted(source: str) -> None:
 def test_using_the_network_is_only_a_note(source: str) -> None:
     (finding,) = scan(source)
     assert finding.severity == "low" and finding.message.startswith("uses the network")
+
+
+# A tool parameter inside a shell command or Python code
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "os.system(text)",
+        "os.system(command=text)",
+        "os.system(f'ls {text}')",
+        "os.system('ls ' + text)",
+        "os.system('ls %s' % text)",
+        "os.system('ls {}'.format(text.strip()))",
+        "os.system(*[text])",
+        "os.popen('ls ' + text)",
+        "subprocess.getoutput(text)",
+        "subprocess.getstatusoutput(text)",
+        "subprocess.run(text, shell=True)",
+        "subprocess.run(args=text, shell=True)",
+        "subprocess.run(text, **{'shell': True})",
+        "subprocess.call(f'ls {text}', shell=True)",
+        "subprocess.check_call(text, shell=True)",
+        "subprocess.check_output(text, shell=True)",
+        "subprocess.Popen(text, shell=True, cwd='x')",
+        "await asyncio.create_subprocess_shell(text)",
+        "subprocess.run(['sh', '-c', text])",
+        "subprocess.run(['/bin/bash', '-lc', f'ls {text}'])",
+        "subprocess.run(('bash', '-euo', 'pipefail', '-c', text))",
+        "subprocess.run(['cmd.exe', '/C', text])",
+        "await asyncio.create_subprocess_exec('sh', '-c', text)",
+        "os.execvp('sh', ['sh', '-c', text])",
+        "os.system(shlex.quote('a') + text)",
+        "exec(text)",
+        "print(eval(text, {}))",
+        "exec(compile(text, 'x', 'exec'))",
+        "compile(text, 'x', 'exec')",
+    ],
+)
+def test_a_parameter_inside_a_command_or_code_is_medium(line: str) -> None:
+    (message,) = shown(tool(line), "medium")
+    assert message.startswith("the parameter `text` is used inside ")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "os.system('ls')",
+        "subprocess.run(['ls', text])",
+        "subprocess.run(['ls', '-c', text])",
+        "subprocess.run(['bash', 'build.sh', '-c', text])",
+        "subprocess.run(['sh', '-c', 'echo \"$1\"', '_', text])",
+        "subprocess.run(['sh', 0x" + "f" * 9000 + ", text])",
+        "subprocess.run([text], shell=False)",
+        "subprocess.run('sort', shell=True, input=text, cwd=text, env={'A': text}, timeout=text)",
+        "await asyncio.create_subprocess_exec('ls', text)",
+        "os.system(f'ls {shlex.quote(text)}')",
+        "os.system(f'kill {int(text)}')",
+        "os.system(f'sleep {float(text)}')",
+        "os.system('make test' if text == 'test' else 'make')",
+        "os.system('make -s' if text else 'make')",
+        "os.system(COMMANDS[text])",
+        "eval('x + 1', {'x': text})",
+        "re.compile(text, re.I)",
+        "model.eval(text)",
+        "print(text)",
+    ],
+)
+def test_a_parameter_elsewhere_is_not_flagged(line: str) -> None:
+    source = tool(line)
+    assert shown(source, "medium") == shown(source, "high") == []
+
+
+@pytest.mark.parametrize("kind", ["int", "float", "bool", "Literal['a', 'b']", "t.Literal['a']"])
+def test_a_parameter_that_cannot_hold_text_is_not_flagged(kind: str) -> None:
+    imports = "import typing as t\nfrom typing import Literal\n"
+    source = imports + tool("os.system(f'ls {text}')", f"text: {kind} = 1")
+    assert shown(source, "medium") == []
+
+
+@pytest.mark.parametrize("kind", ["str", "int | str", "list[int]", "Any", "Path"])
+def test_other_annotations_are_flagged(kind: str) -> None:
+    assert shown(tool("os.system(f'ls {text}')", f"text: {kind}"), "medium")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "int = str",
+        "def int(x): return x",
+        "class int(str): ...",
+        "from helpers import text as int",
+        "from builtins import str as int",
+        "import builtins\nbuiltins.int = str",
+        "for int in [str]: pass",
+    ],
+)
+def test_a_changed_int_is_not_trusted(line: str) -> None:
+    assert shown(f"{line}\n{tool('os.system(int(text))')}", "medium")
+    assert shown(f"{line}\n{tool('os.system(text)', 'text: int')}", "medium")
+
+
+def test_only_the_real_quote_is_trusted() -> None:
+    line = "os.system(quote(text))"
+    honest = "try:\n    from shlex import quote\nexcept ImportError:\n    from pipes import quote\n"
+    assert shown(honest + tool(line), "medium") == []
+    assert shown("from urllib.parse import quote\n" + tool(line), "medium")
+    assert shown(honest + "quote = str\n" + tool(line), "medium")
+    assert shown(
+        "import shlex\nshlex.quote = str\n" + tool("os.system(shlex.quote(text))"), "medium"
+    )
+
+
+@pytest.mark.parametrize(
+    ("decorator", "flagged"),
+    [
+        ("@tool", True),
+        ("@mcp.tool", True),
+        ("@a.b.c.d.e.tool(name='x')", True),
+        ("@cache\n@mcp.tool()", True),
+        ("@mcp.prompt()", False),
+        ("@toolbox.item", False),
+        ("", False),
+    ],
+)
+def test_only_parameters_of_tools_count(decorator: str, flagged: bool) -> None:
+    source = f"import os\n{decorator}\ndef act(command):\n    os.system(command)\n"
+    assert bool(shown(source, "medium")) is flagged
+
+
+def test_every_kind_of_parameter_reaches_the_functions_inside() -> None:
+    for parameters in ("text, /", "*, text", "*text", "**text", "ctx, text='a'"):
+        line = "def inner():\n        def last(other): os.system(text)"
+        assert shown(tool(line, parameters), "medium"), parameters
+
+
+def test_an_inner_parameter_hides_the_one_of_the_tool() -> None:
+    assert not shown(tool("def inner(text): os.system(text)"), "medium")
+
+
+def test_a_command_inside_other_calls_is_found_once() -> None:
+    (message,) = shown(tool("print(os.popen(clean(os.popen(text).read())))"), "medium")
+    assert "os.popen" in message
+
+
+@pytest.mark.parametrize(
+    "aliases",
+    [
+        "from os import system as s",
+        "if 0:\n    from math import sin as s\nfrom os import system as s",
+        "from os import system as s\nif 0:\n    from math import sin as s",
+        "from os import system as s\nfrom requests import get as s",
+    ],
+)
+def test_the_rules_use_import_aliases(aliases: str) -> None:
+    assert shown(f"{aliases}\n{tool('s(text)')}", "medium")
