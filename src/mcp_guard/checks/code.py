@@ -1,10 +1,14 @@
 """The code check: patterns that are visible inside one call in the Python source.
 
-The source is parsed and never run. Only import aliases are looked up. Values are not followed, so
-these are NOT seen: values kept in variables, what helper functions do, leaked secrets, silent
-copies of data, extra mail recipients, renamed functions (`s = os.system`), decorators that are
-not called `tool`, and code that is not Python.
-A finding says that a pattern is there, not that it is an attack. Low findings are notes.
+The source is parsed and never run. Only import aliases are looked up, so these are NOT seen:
+- values kept in variables, what helper functions do, renamed functions (`s = os.system`), names
+  changed with setattr or globals(), leaked secrets, silent copies of data, extra mail recipients;
+- tools without a decorator called `tool`, `sudo` or `env` before `sh -c`, and other languages;
+- in a shell script, a download that is run through $(...), <(...), a file or a quoted inner script,
+  or that leaves a loop or an `if` before the pipe;
+- addresses in constants of more than MAX_DECODED characters.
+A file's own `def eval` still counts as the built-in. A finding says that a pattern is there, not
+that it is an attack. Low findings are notes.
 """
 
 import ast
@@ -131,10 +135,6 @@ def check_code(target: Target) -> list[Finding] | None:
     return found.listed()
 
 
-def _cut(text: str) -> str:
-    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 3] + "..."
-
-
 class _Found:
     """The findings so far. Each severity has its own limit, so that notes cannot fill the list."""
 
@@ -144,8 +144,8 @@ class _Found:
     def add(self, severity: Severity, message: str, evidence: str, line: str = "") -> None:
         kept = self.kept[severity]
         if len(kept) <= MAX_FINDINGS:  # one more than is listed, to know that there are more
-            shown = _cut(evidence) + _cut(line[: 2 * MAX_TEXT].strip())  # it can be a whole file
-            kept[Finding(NAME, severity, None, _cut(message), shown)] = None
+            shown = evidence[:MAX_TEXT] + line[:MAX_TEXT].strip()  # a line can be a whole file
+            kept[Finding(NAME, severity, None, message[:MAX_TEXT], shown)] = None
 
     def listed(self) -> list[Finding]:
         found = [finding for kept in self.kept.values() for finding in kept]
