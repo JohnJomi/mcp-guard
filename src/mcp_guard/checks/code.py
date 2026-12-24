@@ -384,7 +384,7 @@ def _runs_input(command: list[str]) -> bool:
     if command[0] not in _SHELLS and not _INTERPRETER.fullmatch(command[0]):
         return False
     first = [word for word in command[i:] if word != "-u"][:1]
-    return "s" in letters or ("c" not in letters and first in ([], ["-"], ["/dev/stdin"]))
+    return "s" in letters or first in ([], ["-"], ["/dev/stdin"])
 
 
 def _dotted(node: ast.expr) -> tuple[str, str]:
