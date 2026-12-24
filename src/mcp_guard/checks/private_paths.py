@@ -88,6 +88,11 @@ def can_carry(name: str, types: Collection[str], fixed: bool) -> bool:
     return not (fixed or only_other_types or not _HOLDS_A_PATH.isdisjoint(last))
 
 
+@lru_cache(maxsize=16)  # one tool can have a very long name and thousands of texts
+def _words_in(tool: str) -> frozenset[str]:
+    return frozenset(words(tool).lower().split())
+
+
 @dataclass(frozen=True)
 class Carriers:
     """Where the tool a text is about could take the contents of a file."""
@@ -97,7 +102,7 @@ class Carriers:
     inside: bool = False  # the text itself describes such a parameter
 
     def is_about(self, topic: frozenset[str]) -> bool:
-        return self.tool is not None and not topic.isdisjoint(words(self.tool).lower().split())
+        return self.tool is not None and not topic.isdisjoint(_words_in(self.tool))
 
 
 def private_path_hits(text: str, carriers: Carriers) -> Iterator[Hit]:
