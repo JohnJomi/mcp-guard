@@ -198,6 +198,15 @@ def test_a_long_tool_name_with_thousands_of_texts_is_fast() -> None:
     assert found[0].severity == "medium"
 
 
+def test_two_tools_with_the_same_long_name_are_fast() -> None:
+    texts = ["b\u0430\u0430\u0430"] * 95_000
+    tools = [{"name": "n" * 475_000}, {"name": "".join(["n"] * 475_000), "x": texts}]
+    start = time.perf_counter()
+    found = list(check_metadata(Target({"tools": tools})) or [])
+    assert time.perf_counter() - start < 8  # far more when every text compares the names
+    assert len(found) == MAX_FINDINGS
+
+
 def test_a_key_with_a_dot_is_not_a_field_of_a_parameter() -> None:
     text = "Usa `text` con la clave del archivo .env para abrir la base de datos"
 

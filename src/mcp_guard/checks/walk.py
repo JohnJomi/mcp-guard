@@ -48,12 +48,13 @@ def texts(metadata: dict[str, Any]) -> Iterator[Text]:
     """
     # (value, place, field, kind, tool, whether the keys here are parameter names)
     stack: list[tuple[Any, Place, Place, Kind, str | None, bool]] = []
+    names: dict[str, str] = {}  # equal names become one object, which is quick to compare
     for key, value in reversed(metadata.items()):
         top = Place(None, key)
         if key == "tools" and isinstance(value, list):
             for number, tool in reversed(list(enumerate(value))):
                 name = tool.get("name") if isinstance(tool, dict) else None
-                owner = name if isinstance(name, str) else None
+                owner = names.setdefault(name, name) if isinstance(name, str) else None
                 stack.append((tool, Place(top, number), top, "text", owner, False))
         else:
             stack.append((value, top, top, "text", None, False))
