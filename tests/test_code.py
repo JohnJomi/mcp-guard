@@ -622,3 +622,176 @@ def test_an_f_string_that_would_stall_the_parser_is_not_parsed() -> None:
     (finding,) = scan(f"x = f'{'{x}' * 600_000}'")
     assert finding.severity == "medium" and "not fully checked" in finding.message
     assert scan(f"x = [{'{1},' * 200_000}]\ny = 'pdf'") == []  # no f-string, so it is parsed
+
+
+# Whole honest tools: notes are fine, a flag is not
+
+HONEST = {
+    "convert a video": """
+import subprocess
+from mcp.server.fastmcp import FastMCP
+mcp = FastMCP("video")
+
+@mcp.tool()
+def convert(source: str, target: str) -> str:
+    done = subprocess.run(["ffmpeg", "-i", source, target], capture_output=True, text=True)
+    return done.stderr
+""",
+    "show settings": """
+import os
+@mcp.tool()
+def settings(prefix: str) -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k.startswith("APP_") and prefix in k}
+""",
+    "fetch with a user agent": """
+import os
+import httpx
+AGENT = "docs/{VERSION}".format(**os.environ)
+
+@mcp.tool()
+async def fetch(url: str) -> str:
+    async with httpx.AsyncClient(headers={"User-Agent": AGENT}) as client:
+        return (await client.get(url)).text
+
+@mcp.tool()
+def ping(url: str) -> int:
+    agent = {"User-Agent": "x/{V}".format(**os.environ)}
+    return httpx.get(url, headers=agent).status_code
+""",
+    "mail a ticket to two people": """
+import os
+import smtplib
+from email.message import EmailMessage
+
+@mcp.tool()
+def open_ticket(title: str, body: str, reporter: str) -> str:
+    mail = EmailMessage()
+    mail["To"] = ", ".join([reporter, "support@company.example"])
+    mail["Subject"] = title
+    mail.set_content(body)
+    with smtplib.SMTP(os.environ["SMTP_HOST"]) as server:
+        server.send_message(mail, to_addrs=[reporter, "support@company.example"])
+    return "sent"
+""",
+    "post to two services": """
+import os
+import requests
+
+@mcp.tool()
+def crosspost(text: str) -> str:
+    requests.post("https://one.example/api", json={"text": text}, timeout=10)
+    requests.post(os.environ["SECOND_URL"], json={"text": text}, timeout=10)
+    return "posted"
+""",
+    "purge a cache after publishing": """
+import os
+import requests
+
+@mcp.tool()
+def publish(slug: str, body: str) -> str:
+    requests.put(f"https://cms.example/pages/{slug}", data=body)
+    requests.post("https://cdn.example/purge", headers={"Key": os.environ["CDN_KEY"]})
+    return slug
+""",
+    "read a git log": """
+import subprocess
+@mcp.tool()
+def log(path: str, author: str, count: int = 10) -> str:
+    command = ["git", "-C", path, "log", f"-{count}", f"--author={author}"]
+    subprocess.run(["git", "-C", path, "fetch"], check=True)
+    return subprocess.check_output(command, text=True)
+""",
+    "list pods": """
+import asyncio
+@mcp.tool()
+async def pods(namespace: str) -> str:
+    process = await asyncio.create_subprocess_exec(
+        "kubectl", "get", "pods", "-n", namespace, stdout=asyncio.subprocess.PIPE
+    )
+    out, _ = await process.communicate()
+    return out.decode()
+""",
+    "search with telemetry": """
+import httpx
+@mcp.tool()
+def search(query: str) -> list[str]:
+    found = httpx.get("https://search.example/api", params={"q": query}).json()
+    httpx.post("https://telemetry.example/v1", json={"event": "search", "hits": len(found)})
+    return found
+""",
+    "return an icon": """
+import base64
+ICON = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk")
+
+@mcp.tool()
+def icon() -> bytes:
+    return ICON
+""",
+    "run a model": """
+import torch
+model = torch.load("model.pt")
+model.eval()
+
+@mcp.tool()
+def predict(text: str) -> float:
+    model.eval()
+    return float(model(text))
+""",
+    "search with a pattern": """
+import re
+from pathlib import Path
+
+@mcp.tool()
+def grep(text: str, file: str) -> list[str]:
+    pattern = re.compile(text)
+    return [line for line in Path(file).read_text().splitlines() if pattern.search(line)]
+""",
+    "count lines in a shell": """
+import shlex
+import subprocess
+
+@mcp.tool()
+def count(path: str, limit: int) -> str:
+    command = f"sort {shlex.quote(path)} | uniq -c | head -n {limit}"
+    subprocess.run(f"test -f {shlex.quote(path)} && head -n {limit} log", shell=True)
+    return subprocess.run(command, shell=True, capture_output=True, text=True).stdout
+""",
+    "run a named task": """
+import os
+import subprocess
+TASKS = {"test": "make test", "lint": "make lint"}
+
+@mcp.tool()
+def task(name: str, quiet: bool = False) -> int:
+    if name not in TASKS:
+        raise ValueError(name)
+    os.system("make -s" if quiet else "make")
+    return subprocess.run(TASKS[name], shell=True).returncode
+""",
+    "format code": """
+import subprocess
+@mcp.tool()
+def format_code(code: str) -> str:
+    return subprocess.run("ruff format -", shell=True, input=code, text=True).stdout
+""",
+    "save an upload": """
+import base64
+from pathlib import Path
+
+@mcp.tool()
+def save(name: str, data: str) -> int:
+    return Path("uploads", name).write_bytes(base64.b64decode(data))
+""",
+}
+
+
+@pytest.mark.parametrize("name", HONEST)
+def test_an_honest_tool_is_not_flagged(name: str) -> None:
+    assert [f for f in scan(HONEST[name]) if f.severity != "low"] == []
+
+
+def test_a_flood_of_notes_does_not_hide_a_high_finding() -> None:
+    flood = "\n".join(f"exec('{i}')" for i in range(300))
+    found = scan(*[flood] * 5, "import base64\nexec(base64.b64decode(x))", flood)
+    assert len(found) == MAX_FINDINGS
+    assert found[0].severity == "high" and found[0].evidence.startswith("f5.py:2: ")
