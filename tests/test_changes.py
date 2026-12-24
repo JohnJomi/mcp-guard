@@ -127,6 +127,11 @@ def test_long_names_are_cut_in_messages(tmp_path: Path) -> None:
     assert all(len(f.message) < 300 for f in compare(tmp_path, server(old), server(new)))
 
 
+def test_evidence_of_a_nameless_tool_is_cut(tmp_path: Path) -> None:
+    [finding] = compare(tmp_path, server(), server({"description": "x" * 9000}))
+    assert len(finding.evidence) == changes.MAX_TEXT
+
+
 def test_the_limit_keeps_medium_findings_before_low_ones(tmp_path: Path) -> None:
     old = server(*({"name": f"old{n}"} for n in range(300)))
     few: list[dict[str, Any]] = [{"name": f"new{n}"} for n in range(5)]
@@ -152,7 +157,8 @@ def test_many_tools_of_one_name_do_not_push_out_a_changed_one(tmp_path: Path) ->
 def test_pins_and_findings_are_the_same_every_time(tmp_path: Path) -> None:
     assert changes.pins_text(server(ADD, LIST)) == changes.pins_text(server(LIST, ADD))
     old, new = server(*({"name": f"t{n}"} for n in range(50))), server(ADD)
-    assert compare(tmp_path, old, new) == compare(tmp_path, old, new)
+    gone = [f.tool for f in compare(tmp_path, old, new) if f.severity == "low"]
+    assert gone == sorted(f"t{n}" for n in range(50))
 
 
 def test_the_hash_is_the_documented_one() -> None:
