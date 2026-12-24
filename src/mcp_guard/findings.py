@@ -6,7 +6,7 @@ from typing import Literal, get_args
 Severity = Literal["low", "medium", "high"]
 # The scanned server chooses the texts and how many findings there are, so both have a limit.
 MAX_FINDINGS = 200  # of one check, with the closing note
-MAX_TEXT = 200  # characters of a name, a place or a part of the evidence
+MAX_TEXT = 200  # characters of a name or a place; evidence can be a little longer
 
 
 def cut(text: str) -> str:
