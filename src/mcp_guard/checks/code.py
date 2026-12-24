@@ -31,6 +31,7 @@ MAX_TEXT = 200  # characters of a message, and of each part of the evidence
 
 # What a decoder makes of a constant. Only codecs that hide text count, and none can grow it much.
 _HIDING = {"rot13": "rot13", "hex": "hex", "base64": "base64"}
+_PLAIN_CODECS = ("utf8", "utf8sig", "utf16", "utf32", "ascii", "latin1", "iso88591", "cp1252")
 _DECODERS: dict[str, Callable[..., str | bytes]] = {
     **{f"base64.{name}": getattr(base64, name) for name in dir(base64) if "decode" in name},
     **{f"binascii.{n}": getattr(binascii, n) for n in ("unhexlify", "a2b_hex", "a2b_base64")},
@@ -51,7 +52,7 @@ _CALLS = {
     "file": "builtins.open io.open os.open,listdir pathlib.Path os.path.expanduser",
     "compile": "builtins.compile",
     "quote": "shlex.quote,join pipes.quote",
-    "number": "builtins.int,float",
+    "number": "builtins.int,float,len",
     "map": "builtins.map",
     "union": "typing.Optional,Union",
     "annotated": "typing.Annotated typing_extensions.Annotated",
@@ -279,6 +280,8 @@ class _File:
             if isinstance(node, ast.JoinedStr):
                 values = [v.value for v in node.values if isinstance(v, ast.FormattedValue)]
                 return all(isinstance(v, ast.Call) and self.is_harmless(v) for v in values)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call):
+            return node.attr in ("status_code", "ok") and "download" in self.known(node.value.func)
         if not isinstance(node, ast.Call):
             return isinstance(node, ast.Compare)
         func = node.args[0] if node.args and self.trusted(node.func, "map") else node.func
@@ -290,7 +293,8 @@ class _File:
             name = names[0].removeprefix("builtins.")
             if kind in _NOTES:
                 self.add("low", f"{_NOTES[kind]} ({name})", line)
-            if place.sink and place.sink[2] and kind in ("download", "decode"):
+            plain = names == ["codecs.decode"] and _codec(_data(node)[-1]) in _PLAIN_CODECS
+            if place.sink and place.sink[2] and kind in ("download", "decode") and not plain:
                 self.add("high", f"{place.sink[0]} has a download or decode call: {name}", line)
             what = "Python code" if kind in ("code", "compile") else "a shell command"
             if kind == "decode" and (address := _hidden_address(names, node)):
@@ -309,6 +313,11 @@ def _text(node: ast.expr) -> str:
     parts = node.values if isinstance(node, ast.JoinedStr) else [node]
     values = [part.value if isinstance(part, ast.Constant) else "x" for part in parts]
     return "".join(value for value in values if isinstance(value, str))
+
+
+def _codec(name: object) -> str:
+    """Return the name of a codec in one spelling: utf8 for UTF-8."""
+    return re.sub(r"[\W_]", "", name.lower()) if isinstance(name, str) else ""
 
 
 def _data(call: ast.Call) -> list[object]:

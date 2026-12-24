@@ -498,6 +498,39 @@ def test_every_download_that_is_run_is_high(library: str, verb: str) -> None:
     assert len(shown(f"{LIBRARIES}exec({library}.{verb}(u).text)", "high")) == 1
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "subprocess.run(f'logger {requests.get(u).status_code}', shell=True)",
+        "os.system(f'logger {requests.get(u).ok}')",
+        "os.system(f'logger {len(requests.get(u).text)}')",
+        "os.system(f'head -n {int(requests.get(u).text)} log')",
+        "os.system(f'head -c {len(base64.b64decode(x))} log')",
+        "exec(codecs.decode(data, 'utf-8'))",
+        "exec(codecs.decode(data, encoding='UTF8'))",
+        "exec(codecs.decode(data, 'latin-1'))",
+    ],
+)
+def test_a_download_or_decode_that_is_not_run_itself_is_not_high(line: str) -> None:
+    assert shown(LIBRARIES + line, "high") == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "exec(codecs.decode(data, 'rot13'))",
+        "exec(codecs.decode(data, 'unknown'))",
+        "exec(codecs.decode(data, 'utf-7'))",
+        "exec(codecs.decode(data, codec))",
+        "exec(codecs.decode(data))",
+        "exec(codecs.decode(base64.b64decode(data), 'utf-8'))",
+        "os.system(requests.get(u).reason)",
+    ],
+)
+def test_a_decode_that_can_hide_code_is_high(line: str) -> None:
+    assert len(shown(LIBRARIES + line, "high")) == 1
+
+
 # A shell command that pipes a download into an interpreter
 
 
