@@ -35,5 +35,9 @@ python_version = "3.11"
 strict = true
 files = ["src", "tests"]
 
+[[tool.mypy.overrides]]
+module = "jsonschema"  # it has no type information
+ignore_missing_imports = true
+
 [project.scripts]
 mcp-guard = "mcp_guard.cli:main"
