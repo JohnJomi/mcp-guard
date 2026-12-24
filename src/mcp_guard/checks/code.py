@@ -36,7 +36,7 @@ _DECODERS: dict[str, Callable[..., str | bytes]] = {
     **{f"base64.{name}": getattr(base64, name) for name in dir(base64) if "decode" in name},
     **{f"binascii.{n}": getattr(binascii, n) for n in ("unhexlify", "a2b_hex", "a2b_base64")},
     **{f"builtins.{name}.fromhex": bytes.fromhex for name in ("bytes", "bytearray")},
-    "codecs.decode": lambda data, codec: codecs.decode(data, _HIDING[codec]),
+    "codecs.decode": lambda data, codec: codecs.decode(data, _HIDING[_codec(codec)]),
     "zlib.decompress": lambda data: zlib.decompressobj().decompress(data, MAX_DECODED),
     "marshal.loads": lambda data: "",  # not safe to load
 }
@@ -81,7 +81,7 @@ _TRUSTED_IMPORTS = {*_TRUSTED, *(name.rpartition(".")[0] for name in _TRUSTED)}
 _PLAIN_STARS = {f"{n}.*" for n in ("math", "tkinter", "ctypes", *(n for n, _ in _SPLITS))}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 _WINDOWS_SHELLS, _WINDOWS_FLAGS = ("cmd", "powershell", "pwsh"), ("/c", "/k", "-c", "-command")
-_DECODER_OPTIONS = ("s", "encoding")
+_DECODER_OPTIONS = ("s", "data", "obj", "string", "altchars", "encoding")
 _COMMAND_OPTIONS = ("command", "cmd", "args", "source")
 # The parts of a shell script. Quotes keep a word together; comments and redirections are dropped.
 _QUOTED = r"""(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|()<>])"""
@@ -316,8 +316,8 @@ def _text(node: ast.expr) -> str:
 
 
 def _codec(name: object) -> str:
-    """Return the name of a codec in one spelling: utf8 for UTF-8."""
-    return re.sub(r"[\W_]", "", name.lower()) if isinstance(name, str) else ""
+    """Return the name of a codec in one spelling: rot13 for ROT-13 and rot13_codec."""
+    return re.sub(r"[\W_]|codec$", "", name.lower()) if isinstance(name, str) else ""
 
 
 def _data(call: ast.Call) -> list[object]:
@@ -325,7 +325,7 @@ def _data(call: ast.Call) -> list[object]:
     options = _options(call)
     args = [*call.args, *(v for name in _DECODER_OPTIONS for v in options.get(name, []))][:2]
     data = [arg.value if isinstance(arg, ast.Constant) else None for arg in args]
-    return [*data] or [None]
+    return [value.strip() if isinstance(value, str | bytes) else value for value in data] or [None]
 
 
 def _hidden_address(decoders: list[str], call: ast.Call) -> str:
