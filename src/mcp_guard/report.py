@@ -1,6 +1,7 @@
 """Run the checks over a target and build the JSON report."""
 
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any
 
@@ -16,14 +17,27 @@ CHECKS: dict[str, Check] = {
 }
 FIELDS = ("check", "severity", "tool", "message", "evidence")  # of a finding in the report
 FLAGGING = {"medium", "high"}  # low findings are notes, such as honest text in another script
+SCANNER = "mcp-guard"
 
 
-def build_report(target: Target, checks: Mapping[str, Check] = CHECKS) -> dict[str, Any]:
-    """Run every check. An error in any of them propagates: there is no partial report.
-
-    `checks_run` says what was looked at, so that `flagged: false` with nothing run cannot be
-    read as a clean result. `flagged` needs at least one medium or high finding.
+@dataclass(frozen=True)
+class Scan:
+    """What the checks found. `checks_run` says what was looked at, so that `flagged: false` with
+    nothing run cannot be read as a clean result.
     """
+
+    target: Target
+    checks_run: list[str]
+    findings: list[Finding]
+
+    @property
+    def flagged(self) -> bool:
+        """Say whether there is at least one medium or high finding."""
+        return any(finding.severity in FLAGGING for finding in self.findings)
+
+
+def run_checks(target: Target, checks: Mapping[str, Check] = CHECKS) -> Scan:
+    """Run every check. An error in any of them propagates: there is no partial result."""
     findings: list[Finding] = []
     run: list[str] = []
     for name, check in checks.items():
@@ -35,11 +49,24 @@ def build_report(target: Target, checks: Mapping[str, Check] = CHECKS) -> dict[s
             if not isinstance(finding, Finding):
                 raise TypeError(f"check {name} returned something that is not a Finding")
             findings.append(finding)
+    return Scan(target, run, findings)
+
+
+def finding_fields(finding: Finding) -> dict[str, Any]:
+    return {name: getattr(finding, name) for name in FIELDS}
+
+
+def json_report(scan: Scan) -> dict[str, Any]:
     return {
-        "scanner": "mcp-guard",
-        "scanner_version": version("mcp-guard"),
-        "checks_run": run,
-        "skipped": list(target.skipped),
-        "flagged": any(finding.severity in FLAGGING for finding in findings),
-        "findings": [{name: getattr(f, name) for name in FIELDS} for f in findings],
+        "scanner": SCANNER,
+        "scanner_version": version(SCANNER),
+        "checks_run": scan.checks_run,
+        "skipped": list(scan.target.skipped),
+        "flagged": scan.flagged,
+        "findings": [finding_fields(finding) for finding in scan.findings],
     }
+
+
+def build_report(target: Target, checks: Mapping[str, Check] = CHECKS) -> dict[str, Any]:
+    """Run every check and return the JSON report."""
+    return json_report(run_checks(target, checks))
