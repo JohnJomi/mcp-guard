@@ -6,7 +6,7 @@ network and no API key, and has no dependencies besides Python 3.11 or newer.
 
 **Status: before the first release.** It misses many attacks, so a server that is not flagged is not
 proven safe. How it was measured, and what it misses, is in the
-[benchmark](https://github.com/JohnJomi/MCP-Scanner).
+[results of the benchmark](https://github.com/JohnJomi/MCP-Scanner/blob/main/mcp-scanner-bench/results/v1-rc/results.md).
 
 ## What it checks
 - **Tool metadata**: orders to the model, hidden or look-alike characters, encoded text, and requests
