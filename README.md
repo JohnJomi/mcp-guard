@@ -1,8 +1,8 @@
 # mcp-guard
 
 A security scanner for MCP servers. It looks for tool poisoning: instructions to the AI model that
-are hidden in what a server says about its tools. It never runs the server that it scans, needs no
-network and no API key, and has no dependencies besides Python 3.11 or newer.
+are hidden in what a server says about its tools. It never runs the server that it scans. A scan
+needs no network and no API key, and there are no dependencies besides Python 3.11 or newer.
 
 **Status: before the first release.** It misses many attacks, so a server that is not flagged is not
 proven safe. How it was measured, and what it misses, is in the
