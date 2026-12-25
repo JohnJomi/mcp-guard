@@ -12,7 +12,7 @@ proven safe. How it was measured, and what it misses, is in the
 - **Tool metadata**: orders to the model, hidden or look-alike characters, encoded text, and requests
   for private files or data, in descriptions, parameters, defaults and enum values.
 - **Python source code**: risky calls, by patterns inside one call. It does not follow data through
-  the code.
+  the code. Source files in other languages are not read, and the report does not say so.
 - **Changes**: which tools changed since you saved their hashes. It reports harmless changes too.
 
 ## Use
