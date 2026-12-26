@@ -1,6 +1,6 @@
 from typing import Any
 
-from mcp_guard.checks.walk import texts
+from mcp_tool_scan.checks.walk import texts
 
 
 def found(metadata: dict[str, Any]) -> dict[tuple[str, str], tuple[str | None, str]]:

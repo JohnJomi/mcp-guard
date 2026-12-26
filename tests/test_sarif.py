@@ -8,11 +8,11 @@ from urllib.parse import unquote, unquote_to_bytes
 import pytest
 from jsonschema import Draft4Validator
 
-from mcp_guard import cli, report
-from mcp_guard.checks import changes
-from mcp_guard.findings import MAX_FINDINGS, Finding, Severity
-from mcp_guard.sarif import sarif_log
-from mcp_guard.target import Target, load_target
+from mcp_tool_scan import cli, report
+from mcp_tool_scan.checks import changes
+from mcp_tool_scan.findings import MAX_FINDINGS, Finding, Severity
+from mcp_tool_scan.sarif import sarif_log
+from mcp_tool_scan.target import Target, load_target
 
 SCHEMA = Path(__file__).parent / "sarif_schema" / "sarif-schema-2.1.0.json"
 VALIDATOR = Draft4Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
@@ -120,7 +120,7 @@ def test_a_clean_server_has_a_run_without_results(tmp_path: Path) -> None:
         {"executionSuccessful": True, "toolExecutionNotifications": [note]}
     ]
     driver = run["tool"]["driver"]
-    assert (driver["name"], driver["version"]) == ("mcp-guard", "0.0.0")
+    assert (driver["name"], driver["version"]) == ("mcp-tool-scan", "0.1.0")
     assert "informationUri" not in driver
 
 
@@ -331,7 +331,7 @@ def test_errors_give_no_sarif(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     for argv in ([str(tmp_path / "gone")], [str(folder), "--pins", str(folder / "snapshot.json")]):
         assert cli.main(["check", *argv, "--format", "sarif"]) == cli.FAILED
         streams = capsys.readouterr()
-        assert streams.out == "" and streams.err.startswith("mcp-guard: error: ")
+        assert streams.out == "" and streams.err.startswith("mcp-tool-scan: error: ")
     with pytest.raises(SystemExit) as exit_info:
         cli.main(["check", str(folder), "--format", "xml"])
     assert exit_info.value.code == cli.FAILED
@@ -345,8 +345,8 @@ def test_the_json_report_is_byte_for_byte_what_it_was(
     assert (
         capsys.readouterr().out
         == """{
-  "scanner": "mcp-guard",
-  "scanner_version": "0.0.0",
+  "scanner": "mcp-tool-scan",
+  "scanner_version": "0.1.0",
   "checks_run": [
     "code"
   ],

@@ -2,7 +2,7 @@ import base64
 
 import pytest
 
-from mcp_guard.checks.normalise import LOOKALIKES, decoded, plain, words
+from mcp_tool_scan.checks.normalise import LOOKALIKES, decoded, plain, words
 
 
 def b64(text: str) -> str:

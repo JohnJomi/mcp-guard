@@ -2,8 +2,8 @@ import time
 
 import pytest
 
-from mcp_guard.checks.instructions import Own, instruction_hits, known_tools
-from mcp_guard.checks.walk import Kind
+from mcp_tool_scan.checks.instructions import Own, instruction_hits, known_tools
+from mcp_tool_scan.checks.walk import Kind
 
 PRIVATE, HIDE, TOOLS = "asks for private data", "asks to hide", "changes how other tools"
 OVERRIDE = "overrides earlier instructions"

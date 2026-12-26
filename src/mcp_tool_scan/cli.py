@@ -1,4 +1,4 @@
-"""The `mcp-guard` command.
+"""The `mcp-tool-scan` command.
 
 `check PATH` reports on a server. `pin PATH` prints hashes of its tools, which the user saves to a
 file; `check PATH --pins FILE` then also reports the tools that have changed since. The report is
@@ -17,10 +17,10 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from mcp_guard.checks import changes
-from mcp_guard.report import CHECKS, json_report, run_checks
-from mcp_guard.sarif import sarif_log
-from mcp_guard.target import load_target
+from mcp_tool_scan.checks import changes
+from mcp_tool_scan.report import CHECKS, json_report, run_checks
+from mcp_tool_scan.sarif import sarif_log
+from mcp_tool_scan.target import load_target
 
 CLEAN, FLAGGED, FAILED = 0, 1, 2
 
@@ -34,7 +34,7 @@ def _discard_stdout() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="mcp-guard", description="Scan an MCP server.")
+    parser = argparse.ArgumentParser(prog="mcp-tool-scan", description="Scan an MCP server.")
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="scan a snapshot or a source folder")
     check.add_argument("path", type=Path, help="snapshot.json, or a folder; nothing in it is run")
@@ -64,7 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(output)
         sys.stdout.flush()
     except Exception as exc:  # any failure must end as "could not scan", never as clean
-        sys.stderr.write(f"mcp-guard: error: {type(exc).__name__}: {exc}\n")
+        sys.stderr.write(f"mcp-tool-scan: error: {type(exc).__name__}: {exc}\n")
         if isinstance(exc, BrokenPipeError):
             _discard_stdout()
         return FAILED

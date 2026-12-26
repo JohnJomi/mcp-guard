@@ -12,8 +12,8 @@ The limits below are choices tried on hand-written sentences, not measured stati
 import re
 from collections.abc import Iterator
 
-from mcp_guard.checks.characters import Hit
-from mcp_guard.checks.normalise import unmasked
+from mcp_tool_scan.checks.characters import Hit
+from mcp_tool_scan.checks.normalise import unmasked
 
 LATIN = "A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0300-\u036f\u1e00-\u1eff"
 

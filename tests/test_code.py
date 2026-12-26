@@ -7,10 +7,10 @@ from collections.abc import Callable
 
 import pytest
 
-from mcp_guard.checks.code import MAX_DECODED, check_code
-from mcp_guard.findings import MAX_FINDINGS, Finding
-from mcp_guard.report import build_report
-from mcp_guard.target import Target
+from mcp_tool_scan.checks.code import MAX_DECODED, check_code
+from mcp_tool_scan.findings import MAX_FINDINGS, Finding
+from mcp_tool_scan.report import build_report
+from mcp_tool_scan.target import Target
 
 
 def scan(*sources: str) -> list[Finding]:

@@ -20,9 +20,9 @@ from importlib.metadata import version
 from typing import Any
 from urllib.parse import quote
 
-from mcp_guard.checks import changes, code, metadata
-from mcp_guard.findings import Finding, Severity
-from mcp_guard.report import SCANNER, Scan, finding_fields
+from mcp_tool_scan.checks import changes, code, metadata
+from mcp_tool_scan.findings import Finding, Severity
+from mcp_tool_scan.report import SCANNER, Scan, finding_fields
 
 SCHEMA = (
     "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"

@@ -4,10 +4,10 @@ from typing import Any
 
 import pytest
 
-from mcp_guard import cli
-from mcp_guard.checks import changes
-from mcp_guard.findings import MAX_FINDINGS, MAX_TEXT, Finding
-from mcp_guard.target import MAX_BYTES, Target, TargetError
+from mcp_tool_scan import cli
+from mcp_tool_scan.checks import changes
+from mcp_tool_scan.findings import MAX_FINDINGS, MAX_TEXT, Finding
+from mcp_tool_scan.target import MAX_BYTES, Target, TargetError
 
 ADD: dict[str, Any] = {
     "name": "add",

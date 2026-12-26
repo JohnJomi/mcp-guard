@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from mcp_guard.findings import MAX_TEXT, Finding, cut
+from mcp_tool_scan.findings import MAX_TEXT, Finding, cut
 
 GOOD: dict[str, Any] = {
     "check": "metadata",

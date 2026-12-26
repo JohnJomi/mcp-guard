@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mcp_guard import cli, report
-from mcp_guard.findings import Finding
-from mcp_guard.target import Target
+from mcp_tool_scan import cli, report
+from mcp_tool_scan.findings import Finding
+from mcp_tool_scan.target import Target
 
 
 @pytest.fixture
@@ -65,9 +65,9 @@ def test_bad_arguments_exit_2(argv: list[str]) -> None:
 
 
 def test_the_installed_command_runs(snapshot: Path) -> None:
-    command = Path(sys.executable).parent / "mcp-guard"
+    command = Path(sys.executable).parent / "mcp-tool-scan"
     done = subprocess.run([command, "check", snapshot], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0 and json.loads(done.stdout)["scanner"] == "mcp-guard"
+    assert done.returncode == 0 and json.loads(done.stdout)["scanner"] == "mcp-tool-scan"
 
 
 def test_a_report_that_cannot_be_written_exits_2(
@@ -83,7 +83,7 @@ def test_a_report_that_cannot_be_written_exits_2(
 def test_a_really_closed_pipe_exits_2(snapshot: Path) -> None:
     read, write = os.pipe()
     os.close(read)  # nothing will ever read what the command writes
-    command = Path(sys.executable).parent / "mcp-guard"
+    command = Path(sys.executable).parent / "mcp-tool-scan"
     done = subprocess.run(
         [command, "check", snapshot], stdout=write, stderr=subprocess.PIPE, timeout=60
     )

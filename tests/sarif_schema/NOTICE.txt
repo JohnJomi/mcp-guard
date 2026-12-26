@@ -1,5 +1,5 @@
 sarif-schema-2.1.0.json is an unmodified copy of the official SARIF 2.1.0 schema (Plus Errata 01).
-Only the tests use it, so that they run offline. It is not part of what users of mcp-guard install.
+Only the tests use it, so that they run offline. It is not part of what users of mcp-tool-scan install.
 
 Source:     https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
 Downloaded: 2026-12-24

@@ -9,10 +9,10 @@ from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from functools import partial
 
-from mcp_guard.checks.characters import Hit
-from mcp_guard.checks.normalise import plain, words
-from mcp_guard.checks.walk import Kind
-from mcp_guard.findings import Severity
+from mcp_tool_scan.checks.characters import Hit
+from mcp_tool_scan.checks.normalise import plain, words
+from mcp_tool_scan.checks.walk import Kind
+from mcp_tool_scan.findings import Severity
 
 
 def _any(*parts: str) -> str:
