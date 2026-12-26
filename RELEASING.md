@@ -23,8 +23,8 @@ uvx twine check --strict dist/*
 licence, `pyproject.toml`, `.gitignore` and the metadata. Git ignores `dist/`.
 
 ## Upload
-Make an API token at <https://pypi.org/manage/account/token/>. The first upload needs a token for the
-whole account, because the project does not exist on PyPI yet.
+Make an API token at <https://pypi.org/manage/account/token/>. The first upload needs a token for
+the whole account, because the project does not exist on PyPI yet.
 
 Never commit the token, never write it in a file here, and never type it as part of a command
 (`--token ...` or `UV_PUBLISH_TOKEN=...`): zsh saves commands in its history. Let zsh ask for it.
