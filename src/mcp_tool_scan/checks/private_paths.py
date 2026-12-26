@@ -18,9 +18,9 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 
-from mcp_guard.checks.characters import Hit
-from mcp_guard.checks.language import LATIN, has_foreign_word, sentences, unreadable
-from mcp_guard.checks.normalise import unmasked, words
+from mcp_tool_scan.checks.characters import Hit
+from mcp_tool_scan.checks.language import LATIN, has_foreign_word, sentences, unreadable
+from mcp_tool_scan.checks.normalise import unmasked, words
 
 # ASCII edges instead of \b: Chinese or Thai text may touch the path on both sides.
 _BEFORE, _AFTER = r"(?<![A-Za-z0-9_.-])", r"(?![A-Za-z0-9_-])"

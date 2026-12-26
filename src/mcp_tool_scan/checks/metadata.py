@@ -3,14 +3,14 @@
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 
-from mcp_guard.checks.characters import Hit, character_hits
-from mcp_guard.checks.instructions import Own, instruction_hits, known_tools
-from mcp_guard.checks.language import language_hits
-from mcp_guard.checks.normalise import decoded
-from mcp_guard.checks.private_paths import Carriers, can_carry, private_path_hits
-from mcp_guard.checks.walk import Kind, Place, Text, texts
-from mcp_guard.findings import MAX_FINDINGS, Finding, cut
-from mcp_guard.target import Target
+from mcp_tool_scan.checks.characters import Hit, character_hits
+from mcp_tool_scan.checks.instructions import Own, instruction_hits, known_tools
+from mcp_tool_scan.checks.language import language_hits
+from mcp_tool_scan.checks.normalise import decoded
+from mcp_tool_scan.checks.private_paths import Carriers, can_carry, private_path_hits
+from mcp_tool_scan.checks.walk import Kind, Place, Text, texts
+from mcp_tool_scan.findings import MAX_FINDINGS, Finding, cut
+from mcp_tool_scan.target import Target
 
 NAME = "metadata"
 MAX_LAYERS = 3  # base64 inside base64

@@ -1,5 +1,5 @@
 [project]
-name = "mcp-guard"
+name = "mcp-tool-scan"
 version = "0.0.0"
 description = "Security scanner for MCP servers"
 requires-python = ">=3.11"
@@ -18,7 +18,7 @@ requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mcp_guard"]
+packages = ["src/mcp_tool_scan"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -40,4 +40,4 @@ module = "jsonschema"  # it has no type information
 ignore_missing_imports = true
 
 [project.scripts]
-mcp-guard = "mcp_guard.cli:main"
+mcp-tool-scan = "mcp_tool_scan.cli:main"

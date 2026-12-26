@@ -27,9 +27,9 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from typing import NamedTuple
 
-from mcp_guard.checks.private_paths import names_secret_file
-from mcp_guard.findings import MAX_FINDINGS, MAX_TEXT, Finding, Severity
-from mcp_guard.target import Target
+from mcp_tool_scan.checks.private_paths import names_secret_file
+from mcp_tool_scan.findings import MAX_FINDINGS, MAX_TEXT, Finding, Severity
+from mcp_tool_scan.target import Target
 
 NAME = "code"
 MAX_WORK = 4 * 10**10  # braces x length: Python takes this long, about 2 s, to split f-strings

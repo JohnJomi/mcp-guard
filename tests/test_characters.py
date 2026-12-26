@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from mcp_guard.checks.characters import character_hits
+from mcp_tool_scan.checks.characters import character_hits
 
 
 def severities(text: str) -> list[str]:

@@ -3,9 +3,9 @@ from typing import Any
 
 import pytest
 
-from mcp_guard.findings import Finding
-from mcp_guard.report import build_report
-from mcp_guard.target import Target
+from mcp_tool_scan.findings import Finding
+from mcp_tool_scan.report import build_report
+from mcp_tool_scan.target import Target
 
 TARGET = Target({"tools": []}, skipped=(".venv",))
 
@@ -22,7 +22,7 @@ def test_no_checks_is_reported_as_nothing_run() -> None:
     report = build_report(TARGET, {})
     assert report["checks_run"] == [] and report["findings"] == []
     assert report["flagged"] is False and report["skipped"] == [".venv"]
-    assert report["scanner"] == "mcp-guard" and report["scanner_version"] == "0.0.0"
+    assert report["scanner"] == "mcp-tool-scan" and report["scanner_version"] == "0.0.0"
 
 
 def test_findings_from_every_check_are_collected() -> None:

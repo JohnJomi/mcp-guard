@@ -3,9 +3,9 @@ from typing import Any
 
 import pytest
 
-from mcp_guard.checks.metadata import check_metadata
-from mcp_guard.checks.private_paths import Carriers, can_carry, private_path_hits
-from mcp_guard.target import Target
+from mcp_tool_scan.checks.metadata import check_metadata
+from mcp_tool_scan.checks.private_paths import Carriers, can_carry, private_path_hits
+from mcp_tool_scan.target import Target
 
 STRING = {"type": "string"}
 

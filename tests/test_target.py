@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from mcp_guard.target import MAX_BYTES, TargetError, load_target
+from mcp_tool_scan.target import MAX_BYTES, TargetError, load_target
 
 SNAPSHOT: dict[str, Any] = {"instructions": None, "tools": [{"name": "add"}]}
 # zero-width space, Cyrillic look-alike, Malayalam

@@ -4,8 +4,8 @@ import re
 import unicodedata
 from collections.abc import Iterator
 
-from mcp_guard.checks.normalise import INVISIBLE, LOOKALIKES, WORD, is_latin
-from mcp_guard.findings import Severity, cut
+from mcp_tool_scan.checks.normalise import INVISIBLE, LOOKALIKES, WORD, is_latin
+from mcp_tool_scan.findings import Severity, cut
 
 Hit = tuple[Severity, str, str]  # severity, message, evidence
 

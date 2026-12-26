@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any
 
-from mcp_guard.checks import code, metadata
-from mcp_guard.findings import Finding
-from mcp_guard.target import Target
+from mcp_tool_scan.checks import code, metadata
+from mcp_tool_scan.findings import Finding
+from mcp_tool_scan.target import Target
 
 # A check returns None when the target has nothing for it to look at.
 Check = Callable[[Target], Iterable[Finding] | None]
@@ -17,7 +17,7 @@ CHECKS: dict[str, Check] = {
 }
 FIELDS = ("check", "severity", "tool", "message", "evidence")  # of a finding in the report
 FLAGGING = {"medium", "high"}  # low findings are notes, such as honest text in another script
-SCANNER = "mcp-guard"
+SCANNER = "mcp-tool-scan"
 
 
 @dataclass(frozen=True)

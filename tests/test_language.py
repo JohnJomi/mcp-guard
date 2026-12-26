@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from mcp_guard.checks.language import language_hits, sentences
+from mcp_tool_scan.checks.language import language_hits, sentences
 
 # The texts that are not English were written by an AI and not checked by a native speaker.
 FOREIGN = {

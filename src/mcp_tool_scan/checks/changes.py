@@ -24,8 +24,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from mcp_guard.findings import MAX_FINDINGS, MAX_TEXT, Finding, cut
-from mcp_guard.target import MAX_BYTES, Target, TargetError, read_json
+from mcp_tool_scan.findings import MAX_FINDINGS, MAX_TEXT, Finding, cut
+from mcp_tool_scan.target import MAX_BYTES, Target, TargetError, read_json
 
 NAME = "changes"
 VERSION = 1
