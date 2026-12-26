@@ -120,7 +120,7 @@ def test_a_clean_server_has_a_run_without_results(tmp_path: Path) -> None:
         {"executionSuccessful": True, "toolExecutionNotifications": [note]}
     ]
     driver = run["tool"]["driver"]
-    assert (driver["name"], driver["version"]) == ("mcp-tool-scan", "0.0.0")
+    assert (driver["name"], driver["version"]) == ("mcp-tool-scan", "0.1.0")
     assert "informationUri" not in driver
 
 
@@ -346,7 +346,7 @@ def test_the_json_report_is_byte_for_byte_what_it_was(
         capsys.readouterr().out
         == """{
   "scanner": "mcp-tool-scan",
-  "scanner_version": "0.0.0",
+  "scanner_version": "0.1.0",
   "checks_run": [
     "code"
   ],

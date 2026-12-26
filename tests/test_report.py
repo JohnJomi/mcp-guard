@@ -22,7 +22,7 @@ def test_no_checks_is_reported_as_nothing_run() -> None:
     report = build_report(TARGET, {})
     assert report["checks_run"] == [] and report["findings"] == []
     assert report["flagged"] is False and report["skipped"] == [".venv"]
-    assert report["scanner"] == "mcp-tool-scan" and report["scanner_version"] == "0.0.0"
+    assert report["scanner"] == "mcp-tool-scan" and report["scanner_version"] == "0.1.0"
 
 
 def test_findings_from_every_check_are_collected() -> None:
