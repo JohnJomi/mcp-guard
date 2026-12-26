@@ -8,7 +8,8 @@ with other contents, so do the checks first.
 1. The GitHub repository is called `mcp-tool-scan`, because the links on PyPI use that name.
 2. The version is right in `pyproject.toml`, in the tests that name it, and in the README. After a
    change of the version, run `uv lock`.
-3. You are on an up-to-date `main`, CI is green, and `git status --short` prints nothing.
+3. You are on an up-to-date `main`, and `git status --short` prints nothing. If GitHub Actions can run, CI
+   is green; if not, the checks below are the only ones.
 
 ## Check and build
 ```
